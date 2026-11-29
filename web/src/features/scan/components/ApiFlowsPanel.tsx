@@ -1,12 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { pageNumbers } from "utils/formatters";
-import type { ApiFlow } from "types";
+import type { ApiFlow, DataModelLink } from "types";
 
 type SortKey = "service" | "operation" | "chains" | "systems";
 type SortDirection = "asc" | "desc";
 
 const PAGE_SIZES = [10, 20, 50];
+
+function refName(ref: string | null): string {
+    return String(ref ?? '').replace(/^\[/, '').replace(/\]$/, '');
+}
+
+function normalizeOperation(operation: string): string {
+    const parts = operation.split(' ');
+    const method = (parts[0] ?? '').toUpperCase();
+    let path = parts.slice(1).join(' ');
+    const apiIndex = path.indexOf('/api/');
+    if (apiIndex > 0) {
+        path = path.slice(apiIndex);
+    }
+    path = path.replace(/\{[^}]+\}/g, '{}');
+    return `${method} ${path}`;
+}
 
 function basename(path: string): string {
   return path.split("/").pop() ?? path;
@@ -152,7 +168,15 @@ function ChainTable({ flows }: { flows: ApiFlow[] }) {
   );
 }
 
-export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
+export function ApiFlowsPanel({
+    flows,
+    links = [],
+    onOpenEntity,
+}: {
+    flows: ApiFlow[];
+    links?: DataModelLink[];
+    onOpenEntity?: (key: string) => void;
+}) {
   const [query, setQuery] = useState("");
   const [service, setService] = useState("");
   const [kind, setKind] = useState("");
@@ -267,6 +291,9 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
     const operationChains = selectedChains;
     const systems = new Set(operationChains.map(systemKey));
     const handler = operationChains[0]?.input.handler;
+    const link = links.find(
+        (item) => normalizeOperation(item.operation) === normalizeOperation(selectedOperation),
+    );
     return (
       <div className="stack">
         <nav className="breadcrumbs" aria-label="Хлебные крошки">
@@ -293,6 +320,30 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
             </div>
           </div>
           <ChainTable flows={operationChains} />
+          {link && onOpenEntity && (
+            <div className="flow-detail-stats">
+              {link.request && (
+                <button
+                  className="crumb-link"
+                  onClick={() =>
+                    onOpenEntity(`${link.source}:${String(link.request).replace(/^\[/, '').replace(/\]$/, '')}`)
+                  }
+                >
+                  Request: {link.request}
+                </button>
+              )}
+              {link.response && (
+                <button
+                  className="crumb-link"
+                  onClick={() =>
+                    onOpenEntity(`${link.source}:${String(link.response).replace(/^\[/, '').replace(/\]$/, '')}`)
+                  }
+                >
+                  Response: {link.response}
+                </button>
+              )}
+            </div>
+          )}
         </section>
       </div>
     );
@@ -380,6 +431,7 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
                 <SortHeader column="operation" label="Входная операция" />
                 <SortHeader column="chains" label="Цепочек вызовов" />
                 <SortHeader column="systems" label="Систем" />
+                <th>Модель данных</th>
               </tr>
             </thead>
             <tbody>
@@ -422,6 +474,42 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
                       {[...group.systems].slice(0, 3).map(systemLabel).join(", ")}
                       {group.systems.size > 3 ? " +" : ""}
                     </div>
+                  </td>
+                  <td>
+                    {(() => {
+                      const link = links.find(
+                          (item) => normalizeOperation(item.operation) === normalizeOperation(group.operation),
+                      );
+                      if (!link) {
+                        return <span className="muted">—</span>;
+                      }
+                      return (
+                        <div className="flow-meta">
+                          {link.request && (
+                            <button
+                              className="crumb-link"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenEntity?.(`${link.source}:${refName(link.request)}`);
+                              }}
+                            >
+                              req: {link.request}
+                            </button>
+                          )}
+                          {link.response && (
+                            <button
+                              className="crumb-link"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenEntity?.(`${link.source}:${refName(link.response)}`);
+                              }}
+                            >
+                              resp: {link.response}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

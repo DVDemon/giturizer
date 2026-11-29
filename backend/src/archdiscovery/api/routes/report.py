@@ -23,6 +23,8 @@ def get_report(
         "api": data.get("api", []),
         "deployment": data.get("deployment", []),
         "api_flows": data.get("api_flows", []),
+        "data_models": data.get("data_models", []),
+        "data_model_links": data.get("data_model_links", []),
     }
     headers = (
         {"Content-Disposition": f'attachment; filename="report-{run_id}.json"'} if download else {}

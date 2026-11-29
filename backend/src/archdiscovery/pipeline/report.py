@@ -3,6 +3,11 @@
 import re
 from typing import Any
 
+from archdiscovery.pipeline.schema_datamodel import (
+    extract_data_model_links,
+    extract_schema_data_models,
+)
+
 HTTP_METHODS = ("get", "post", "put", "delete", "patch", "head", "options")
 
 
@@ -313,18 +318,42 @@ def attach_flow_services(
     return result
 
 
+def _ref_name(value: str | None) -> str | None:
+    if not value:
+        return None
+    name = value.strip()
+    name = name[1:-1] if name.startswith("[") and name.endswith("]") else name
+    return name
+
+
 def build_report(
     *,
     technologies: list[dict[str, Any]],
     api_specs: list[dict[str, Any]],
     deployment: dict[str, Any],
     api_flows: list[dict[str, Any]] | None = None,
+    data_models: list[dict[str, Any]] | None = None,
+    handler_links: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Собирает единый JSON-отчёт из уже извлечённых артефактов."""
     api = _build_api(api_specs)
+    schema_models = extract_schema_data_models(api_specs)
+    schema_links = extract_data_model_links(api_specs)
+    all_links = [*schema_links, *(handler_links or [])]
+
+    referenced = {_ref_name(link.get("request")) for link in all_links}
+    referenced |= {_ref_name(link.get("response")) for link in all_links}
+    referenced.discard(None)
+
+    linked_models = [
+        model for model in [*schema_models, *(data_models or [])] if model.get("name") in referenced
+    ]
+
     return {
         "technologies": [_technology_item(item) for item in technologies],
         "api": api,
         "deployment": _build_deployment(deployment),
         "api_flows": attach_flow_services(api_flows, api),
+        "data_models": linked_models,
+        "data_model_links": all_links,
     }

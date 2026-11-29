@@ -3,6 +3,11 @@ from pathlib import Path
 
 PACKAGE_RE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 SERVICE_RE = re.compile(r"\bservice\s+(\w+)\s*\{")
+MESSAGE_RE = re.compile(r"\bmessage\s+(\w+)\s*\{")
+MESSAGE_FIELD_RE = re.compile(
+    r"^\s*(?:repeated\s+|optional\s+|required\s+)?([\w.<>]+)\s+(\w+)\s*=\s*\d+",
+    re.MULTILINE,
+)
 RPC_RE = re.compile(
     r"\brpc\s+(\w+)\s*\(\s*(stream\s+)?([\w.]+)\s*\)\s*" r"returns\s*\(\s*(stream\s+)?([\w.]+)\s*\)"
 )
@@ -43,6 +48,18 @@ def _extract_services(text: str) -> list[dict]:
     return services
 
 
+def _extract_messages(text: str) -> list[dict]:
+    messages: list[dict] = []
+    for match in MESSAGE_RE.finditer(text):
+        body = _block(text, match.end())
+        fields = [
+            {"name": field.group(2), "type": field.group(1)}
+            for field in MESSAGE_FIELD_RE.finditer(body)
+        ]
+        messages.append({"name": match.group(1), "fields": fields})
+    return messages
+
+
 def extract_grpc_specs(repo_path: Path) -> list[dict]:
     specs: list[dict] = []
     for path in repo_path.rglob("*.proto"):
@@ -64,6 +81,7 @@ def extract_grpc_specs(repo_path: Path) -> list[dict]:
                     "file": str(path.relative_to(repo_path)),
                     "package": package.group(1) if package else None,
                     "services": services,
+                    "messages": _extract_messages(text),
                 },
             }
         )

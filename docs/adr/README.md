@@ -36,6 +36,7 @@
 | [0026](0026-poco-cpp.md) | C++/POCO в API-flow | Принято |
 | [0027](0027-container-dedupe.md) | Дедупликация контейнеров C4 по build source | Принято |
 | [0028](0028-three-services-db-queue.md) | Три сервиса и очередь задач в PostgreSQL | Принято |
+| [0029](0029-data-model-analysis.md) | Анализ модели данных сервиса (по api-flow) | Предложено |
 
 ## Шаблон записи
 

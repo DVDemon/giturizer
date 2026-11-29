@@ -10,8 +10,11 @@ from typing import Any
 import tree_sitter
 
 from archdiscovery.analyzer.syntax.callgraph import build_outbound_calls
+from archdiscovery.analyzer.syntax.datamodel import extract_data_models
 from archdiscovery.analyzer.syntax.index import LANGUAGE_BY_SUFFIX, analyze_file
+from archdiscovery.analyzer.syntax.link import extract_handler_links
 from archdiscovery.analyzer.syntax.routes import build_consumers, build_handlers
+from archdiscovery.analyzer.syntax.shape import extract_shape_models
 
 EXCLUDED_DIRS = {
     ".git",
@@ -86,6 +89,11 @@ def analyze_syntax(
     handlers = build_handlers(files, repo_path)
     consumers = build_consumers(files)
     outbound_calls = build_outbound_calls(files, handlers, consumers)
+    data_models = [
+        *extract_data_models(files, repo_path),
+        *extract_shape_models(files, repo_path),
+    ]
+    handler_links = extract_handler_links(handlers, repo_path)
     result = {
         "tool": "tree-sitter",
         "version": tree_sitter.__version__,
@@ -93,11 +101,15 @@ def analyze_syntax(
         "handlers": handlers,
         "consumers": consumers,
         "outbound_calls": outbound_calls,
+        "data_models": data_models,
+        "handler_links": handler_links,
         "stats": {
             "files": len(files),
             "handlers": len(handlers),
             "consumers": len(consumers),
             "outbound_calls": len(outbound_calls),
+            "data_models": len(data_models),
+            "handler_links": len(handler_links),
             "languages": sorted({item["language"] for item in files}),
         },
         "errors": errors,

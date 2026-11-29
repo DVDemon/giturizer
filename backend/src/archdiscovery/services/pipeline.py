@@ -178,6 +178,8 @@ def execute_run(
             }
         )
         api_flows: list[dict] = []
+        data_models: list[dict] = []
+        handler_links: list[dict] = []
         if syntax_languages:
             try:
                 dispatcher = syntax_dispatch or dispatch_syntax_analyzer
@@ -195,6 +197,8 @@ def execute_run(
                 session.commit()
                 if isinstance(syntax_artifact, dict):
                     api_flows = syntax_artifact.get("outbound_calls", [])
+                    data_models = syntax_artifact.get("data_models", [])
+                    handler_links = syntax_artifact.get("handler_links", [])
             except Exception as exc:  # noqa: BLE001 - сбой инструмента не валит пайплайн
                 warnings.append(f"syntax analyzer: {exc}")
 
@@ -320,6 +324,8 @@ def execute_run(
             api_specs=specs,
             deployment=deployment,
             api_flows=api_flows,
+            data_models=data_models,
+            handler_links=handler_links,
         )
         session.add(
             ArchitectureSnapshot(

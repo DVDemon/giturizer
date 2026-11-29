@@ -217,9 +217,36 @@ export interface ApiFlow {
     status: string;
 }
 
+export interface DataModelField {
+    name: string;
+    type: string;
+    line: number;
+    json_name?: string;
+}
+
+export interface DataModel {
+    name: string;
+    kind: string;
+    language: string | null;
+    file: string;
+    line: number;
+    source?: string;
+    confidence?: string;
+    fields: DataModelField[];
+}
+
+export interface DataModelLink {
+    operation: string;
+    request: string | null;
+    response: string | null;
+    source: string;
+}
+
 export interface RunReport {
     technologies: ReportTechnology[];
     api: ReportApiService[];
     deployment: ReportDeployment[];
     api_flows: ApiFlow[];
+    data_models: DataModel[];
+    data_model_links: DataModelLink[];
 }

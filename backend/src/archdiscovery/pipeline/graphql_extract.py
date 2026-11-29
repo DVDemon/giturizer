@@ -45,9 +45,22 @@ def extract_graphql_specs(repo_path: Path) -> list[dict]:
         except OSError:
             continue
 
-        types = [
-            {"kind": match.group(1), "name": match.group(2)} for match in TYPE_RE.finditer(text)
-        ]
+        types = []
+        for match in TYPE_RE.finditer(text):
+            kind = match.group(1)
+            name = match.group(2)
+            fields: list[dict] = []
+            if kind in {"type", "input", "interface"}:
+                brace = text.find("{", match.end())
+                if brace != -1 and (
+                    text.find(";", match.end()) == -1 or brace < text.find(";", match.end())
+                ):
+                    body = _block(text, brace)
+                    for line in body.splitlines():
+                        fm = re.match(r"\s*(\w+)\s*:\s*([\w!\[\]]+)", line)
+                        if fm:
+                            fields.append({"name": fm.group(1), "type": fm.group(2)})
+            types.append({"kind": kind, "name": name, "fields": fields})
         operations = [
             {"operation": match.group(1), "fields": _fields(_block(text, match.end()))}
             for match in OPERATION_RE.finditer(text)

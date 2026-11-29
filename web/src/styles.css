@@ -1564,9 +1564,11 @@ p {
   min-width: 760px;
 }
 
-.flow-group-table th:nth-child(1) { width: 64%; }
-.flow-group-table th:nth-child(2) { width: 16%; }
-.flow-group-table th:nth-child(3) { width: 20%; }
+.flow-group-table th:nth-child(1) { width: 14%; }
+.flow-group-table th:nth-child(2) { width: 30%; }
+.flow-group-table th:nth-child(3) { width: 12%; }
+.flow-group-table th:nth-child(4) { width: 22%; }
+.flow-group-table th:nth-child(5) { width: 22%; }
 
 .flow-group-row {
   cursor: pointer;
@@ -1625,4 +1627,18 @@ p {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+
+.data-models-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.data-models-table th:nth-child(1) { width: 16%; }
+.data-models-table th:nth-child(2) { width: 12%; }
+.data-models-table th:nth-child(3) { width: 12%; }
+.data-models-table th:nth-child(4) { width: 22%; }
+.data-models-table th:nth-child(5) { width: 38%; }
+.data-models-table td {
+  overflow-wrap: anywhere;
 }

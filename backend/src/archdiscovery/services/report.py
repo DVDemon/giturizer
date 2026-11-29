@@ -41,6 +41,11 @@ def get_run_report(session: Session, run_id: Any) -> dict[str, Any]:
         if syntax_artifact is not None and isinstance(syntax_artifact.content, dict)
         else []
     )
+    data_models = (
+        syntax_artifact.content.get("data_models", [])
+        if syntax_artifact is not None and isinstance(syntax_artifact.content, dict)
+        else []
+    )
     project = session.get(Project, run.project_id)
     service_name = project.name if project else "application"
     handlers = load_syntax_handlers(session, run_id)
@@ -48,6 +53,7 @@ def get_run_report(session: Session, run_id: Any) -> dict[str, Any]:
         report = dict(snapshot.report)
         merged = merge_into_report(report, handlers, service_name)
         merged["api_flows"] = attach_flow_services(api_flows, merged.get("api", []))
+        merged.setdefault("data_models", data_models)
         if merged != snapshot.report:
             snapshot.report = merged
             session.commit()
@@ -78,6 +84,7 @@ def get_run_report(session: Session, run_id: Any) -> dict[str, Any]:
         api_specs=[*existing_specs, *syntax_specs_from_handlers],
         deployment=deployment_model.model if deployment_model else {},
         api_flows=api_flows,
+        data_models=data_models,
     )
     if snapshot is not None:
         snapshot.report = report

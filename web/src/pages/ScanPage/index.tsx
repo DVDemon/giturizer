@@ -15,6 +15,7 @@ import { Select } from 'components/ui/Select';
 import { ApiFlowsPanel } from 'features/scan/components/ApiFlowsPanel';
 import { ApiView } from 'features/scan/components/ApiView';
 import { C4View } from 'features/scan/components/C4View';
+import { DataModelsPanel } from 'features/scan/components/DataModelsPanel';
 import { DeploymentView } from 'features/scan/components/DeploymentView';
 import { OverviewPanel } from 'features/scan/components/OverviewPanel';
 import { TechTable } from 'features/scan/components/TechTable';
@@ -22,7 +23,7 @@ import { ROUTES } from 'router/const';
 import type { C4Model, Run, RunReport, RunResults } from 'types';
 import { formatDate, formatDuration, message, stageLabel, statusLabel } from 'utils/formatters';
 
-type Tab = 'overview' | 'c4' | 'api' | 'flows' | 'tech' | 'deployment';
+type Tab = 'overview' | 'c4' | 'api' | 'flows' | 'tech' | 'deployment' | 'data';
 
 function initialTab(): Tab {
     return new URLSearchParams(window.location.search).has('op') ? 'api' : 'overview';
@@ -35,6 +36,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
     { id: 'flows', label: 'API-потоки' },
     { id: 'tech', label: 'Технологии' },
     { id: 'deployment', label: 'Deployment' },
+    { id: 'data', label: 'Модель данных' },
 ];
 
 function c4ServiceCount(model: C4Model | null): number {
@@ -71,6 +73,7 @@ export const ScanPage = () => {
     const runsQuery = useGetRunsQuery(projectId);
     const [activeRunId, setActiveRunId] = useState<string | null>(null);
     const [tab, setTab] = useState<Tab>(() => initialTab());
+    const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     const project = projectQuery.data ?? null;
@@ -125,6 +128,7 @@ export const ScanPage = () => {
         if (item.id === 'api') return hasApiData(report, results);
         if (item.id === 'deployment') return hasDeploymentData(report, results);
         if (item.id === 'flows') return Boolean(report?.api_flows.length);
+        if (item.id === 'data') return Boolean(report?.data_models.length);
         return true;
     });
     const effectiveTab = visibleTabs.some((item) => item.id === tab) ? tab : 'overview';
@@ -246,9 +250,23 @@ export const ScanPage = () => {
                             ) : effectiveTab === 'api' ? (
                                 <ApiView specs={results.api_specs} />
                             ) : effectiveTab === 'flows' ? (
-                                <ApiFlowsPanel flows={report?.api_flows ?? []} />
+                                <ApiFlowsPanel
+                                    flows={report?.api_flows ?? []}
+                                    links={report?.data_model_links ?? []}
+                                    onOpenEntity={(key) => {
+                                        setSelectedEntity(key);
+                                        setTab('data');
+                                    }}
+                                />
                             ) : effectiveTab === 'tech' ? (
                                 <TechTable technologies={results.technologies} runId={activeRun.id} />
+                            ) : effectiveTab === 'data' ? (
+                                <DataModelsPanel
+                                    models={report?.data_models ?? []}
+                                    links={report?.data_model_links ?? []}
+                                    selectedEntity={selectedEntity}
+                                    onSelectEntity={setSelectedEntity}
+                                />
                             ) : (
                                 <DeploymentView deployment={results.deployment} />
                             )}
