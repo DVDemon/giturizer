@@ -167,7 +167,7 @@ make typecheck   # mypy
 | Сервис | Назначение |
 |--------|------------|
 | `api` | FastAPI, REST API, очередь задач в PostgreSQL, пайплайн и анализаторы in-process |
-| `web` | React/TS SPA |
+| `web` | React/TS SPA (Emotion + axios + TanStack Query + zustand + react-router-dom) |
 | `postgres` | PostgreSQL 16 — метаданные и артефакты |
 
 `api` хранит клон и артефакты в локальном volume `data` (`/data`).

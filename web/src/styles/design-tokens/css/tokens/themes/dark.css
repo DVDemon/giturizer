@@ -1,0 +1,31 @@
+.darkTheme {
+    --color-background-base: #121212;
+    --color-background-base-hover: rgba(255, 255, 255, 0.08);
+    --color-background-base-pressed: rgba(255, 255, 255, 0.12);
+    --color-background-base-selected: rgba(255, 255, 255, 0.05);
+    --color-background-inverse: #ffffff;
+    --color-background-secondary: #1e1e1e;
+    --color-divider: rgba(255, 255, 255, 0.12);
+    --color-text-active: rgba(255, 255, 255, 0.87);
+    --color-text-active-inverse: #121212;
+    --color-text-inactive: rgba(255, 255, 255, 0.6);
+    --color-text-inactive-inverse: rgba(0, 0, 0, 0.6);
+    --color-text-disabled: rgba(255, 255, 255, 0.38);
+    --color-text-link: #5cb5ff;
+    --color-border: rgba(255, 255, 255, 0.18);
+    --color-border-focused: #ffffff;
+    --color-border-error: #ff9193;
+    --color-button-plain: #5cb5ff;
+    --color-control-background: rgba(255, 255, 255, 0.1);
+    --color-control-background-hover: rgba(255, 255, 255, 0.14);
+    --color-status-error: #ff9193;
+    --color-status-error-background: #371313;
+    --color-status-warning: #ffbd55;
+    --color-status-warning-background: #3d392a;
+    --color-status-success: #78ce8e;
+    --color-status-success-background: #10301a;
+    --color-status-info: #5cb5ff;
+    --color-status-info-background: #132338;
+    --color-status-neutral: #b6b7bf;
+    --color-status-neutral-background: #2e2e2e;
+}

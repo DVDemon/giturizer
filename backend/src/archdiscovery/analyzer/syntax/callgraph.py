@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict, deque
 from typing import Any
 
@@ -16,11 +17,12 @@ MAX_DEPTH = 6
 
 
 def _last(callee: str) -> str:
-    return callee.strip().split(".")[-1].split("(")[0].strip()
+    name = re.split(r"\.|->|::", callee.strip())[-1]
+    return name.split("(")[0].strip()
 
 
 def _receiver(callee: str) -> str:
-    parts = callee.strip().split(".")
+    parts = re.split(r"\.|->", callee.strip())
     return ".".join(parts[:-1]).split("(")[0].strip()
 
 
@@ -81,18 +83,20 @@ def _external_kind(
     source_file: dict[str, Any],
     targets: list[dict[str, Any]],
     files_by_path: dict[str, dict[str, Any]],
+    receiver_type: str | None = None,
 ) -> str | None:
     if _http_like(call):
         return "http"
     callee = call["callee"]
     # Импорты чужого файла не делают любой вызов внешним: учитываем
-    # callee и имена target-классов (например, *Repository/*Client).
+    # callee, имена target-классов и тип приёмника (например, *Repository/*Client,
+    # storages::postgres::ClusterPtr).
     target_text = " ".join(str(item.get("class") or "") for item in targets)
-    haystack = f"{callee} {target_text}"
+    haystack = f"{callee} {target_text} {receiver_type or ''}"
     for kind, pattern in EXTERNAL_PATTERNS:
         if pattern.search(haystack):
             return kind
-    method = _last(callee)
+    method = _last(callee).lower()
     receiver = _receiver(callee)
     imports = " ".join(source_file.get("imports", []))
     allowed = GENERIC_EXTERNAL_METHODS.get(method)
@@ -171,11 +175,13 @@ def build_outbound_calls(
             for call in calls_by_owner.get(_method_key(method), []):
                 targets = _targets_for(call, method, by_name)
                 terminal_class = any(target.get("class") in client_classes for target in targets)
+                receiver_type = (method.get("types") or {}).get(_receiver(call["callee"]))
                 external_kind = _external_kind(
                     call,
                     files_by_path.get(method["file"], {}),
                     targets,
                     files_by_path,
+                    receiver_type,
                 )
                 if external_kind is not None or terminal_class:
                     outbound_key: tuple[Any, ...] = (

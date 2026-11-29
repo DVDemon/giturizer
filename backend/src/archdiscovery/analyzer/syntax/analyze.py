@@ -43,6 +43,19 @@ def _iter_files(repo_path: Path, languages: set[str]) -> Iterable[Path]:
         yield path
 
 
+def _merge_class_types(files: list[dict[str, Any]]) -> None:
+    """Переносит типы полей класса между файлами (заголовок .hpp и реализация .cpp)."""
+    global_types: dict[str, dict[str, str]] = {}
+    for file_entry in files:
+        for class_name, fields in (file_entry.get("class_types") or {}).items():
+            global_types.setdefault(class_name, {}).update(fields)
+    for file_entry in files:
+        for method in file_entry["methods"]:
+            merged = dict(global_types.get(method.get("class") or "", {}))
+            merged.update(method.get("types") or {})
+            method["types"] = merged
+
+
 def analyze_syntax(
     repo_path: Path,
     output_path: Path,
@@ -69,6 +82,7 @@ def analyze_syntax(
         if progress is not None and (index == total or index % 100 == 0):
             progress(index, total, "Tree-sitter: индексация файлов")
 
+    _merge_class_types(files)
     handlers = build_handlers(files, repo_path)
     consumers = build_consumers(files)
     outbound_calls = build_outbound_calls(files, handlers, consumers)

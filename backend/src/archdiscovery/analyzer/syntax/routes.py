@@ -236,10 +236,12 @@ def build_handlers(files: list[dict[str, Any]], repo_path: Path) -> list[dict[st
             handlers.extend(python_routes(file_entry, repo_path))
         elif language == "cpp":
             handlers.extend(cpp_routes(file_entry, repo_path))
+            handlers.extend(boost_routes(file_entry, repo_path))
         elif language == "go":
             handlers.extend(go_routes(file_entry, repo_path))
         elif language == "csharp":
             handlers.extend(csharp_routes(file_entry))
+    handlers.extend(userver_routes(files, repo_path))
     handlers.sort(key=lambda item: (item["handler"]["file"], item["handler"]["line"], item["path"]))
     return handlers
 
@@ -490,6 +492,137 @@ def cpp_routes(file_entry: dict[str, Any], repo_path: Path) -> list[dict[str, An
         key = (route["method"], route["path"], route["handler"]["symbol"])
         unique.setdefault(key, route)
     return list(unique.values())
+
+
+def _cpp_class_name(node: Node, source: bytes) -> str | None:
+    name = node.child_by_field_name("name")
+    return _cpp_text(name, source) if name is not None else None
+
+
+def _cpp_method_lines(node: Node, source: bytes, names: set[str]) -> list[tuple[str, int]]:
+    """Имена и строки методов класса с заданными именами."""
+    found: list[tuple[str, int]] = []
+    for child in node.children:
+        if child.type == "function_definition":
+            name = _cpp_function_name(child, source)
+            if name in names:
+                found.append((name, child.start_point.row + 1))
+        else:
+            found.extend(_cpp_method_lines(child, source, names))
+    return found
+
+
+USERVER_HANDLER_METHODS = {
+    "HandleRequest",
+    "HandleRequestThrow",
+    "HandleRequestJsonThrow",
+    "HandleRequestFormThrow",
+}
+
+
+def userver_routes(files: list[dict[str, Any]], repo_path: Path) -> list[dict[str, Any]]:
+    """userver: класс HttpHandler(Base/JsonBase) в заголовке + метод-обработчик в .cpp."""
+    handler_classes: dict[str, tuple[str, str]] = {}
+    for file_entry in files:
+        if file_entry["language"] != "cpp":
+            continue
+        path = repo_path / file_entry["file"]
+        try:
+            source = path.read_bytes()
+        except OSError:
+            continue
+        tree = get_parser("cpp").parse(source)
+
+        def visit(
+            node: Node,
+            source: bytes = source,
+            file_entry: dict[str, Any] = file_entry,
+        ) -> None:
+            if node.type == "class_specifier":
+                text = _cpp_text(node, source)
+                head = text.split("{", 1)[0]
+                if re.search(r"\bHttpHandler(?:Json|Form)?Base\b", head):
+                    name = _cpp_class_name(node, source)
+                    if name:
+                        kname = re.search(r'kName\s*=\s*["\']([^"\']+)["\']', text)
+                        handler_classes[name] = (
+                            kname.group(1) if kname else name,
+                            file_entry["file"],
+                        )
+            for child in node.children:
+                visit(child)
+
+        visit(tree.root_node)
+
+    routes: list[dict[str, Any]] = []
+    for file_entry in files:
+        if file_entry["language"] != "cpp":
+            continue
+        for method in file_entry["methods"]:
+            class_name = method.get("class")
+            if class_name in handler_classes and method["name"] in USERVER_HANDLER_METHODS:
+                kname, _ = handler_classes[class_name]
+                routes.append(
+                    {
+                        "method": "ANY",
+                        "path": _normalize_path("", "/" + kname),
+                        "handler": {
+                            "file": method["file"],
+                            "line": method["line"],
+                            "symbol": method["name"],
+                            "class": class_name,
+                            "language": "cpp",
+                            "framework": "userver",
+                        },
+                        "source": {"file": method["file"], "line": method["line"]},
+                        "framework": "userver",
+                        "confidence": 0.7,
+                    }
+                )
+    return routes
+
+
+def boost_routes(file_entry: dict[str, Any], repo_path: Path) -> list[dict[str, Any]]:
+    """boost::asio / boost::beast: функция handle_request(http::request)."""
+    path = repo_path / file_entry["file"]
+    try:
+        source = path.read_bytes()
+    except OSError:
+        return []
+    tree = get_parser("cpp").parse(source)
+    routes: list[dict[str, Any]] = []
+
+    def visit(node: Node) -> None:
+        if node.type == "function_definition":
+            head = _cpp_text(node, source).split("{", 1)[0]
+            if re.search(r"\bhandle_request\s*\(", head) and re.search(
+                r"http::(?:request|response|verb)", head
+            ):
+                routes.append(
+                    {
+                        "method": "ANY",
+                        "path": "/",
+                        "handler": {
+                            "file": file_entry["file"],
+                            "line": node.start_point.row + 1,
+                            "symbol": "handle_request",
+                            "class": None,
+                            "language": "cpp",
+                            "framework": "boost::asio",
+                        },
+                        "source": {
+                            "file": file_entry["file"],
+                            "line": node.start_point.row + 1,
+                        },
+                        "framework": "boost::asio",
+                        "confidence": 0.6,
+                    }
+                )
+        for child in node.children:
+            visit(child)
+
+    visit(tree.root_node)
+    return routes
 
 
 CONSUMER_TOPIC_RE = re.compile(

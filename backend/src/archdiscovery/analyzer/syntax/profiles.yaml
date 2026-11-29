@@ -1,0 +1,165 @@
+# Профили syntax-анализатора: языки, HTTP-клиенты, внешние системы,
+# generic-методы, MQ-консьюмеры и кэш-приёмники.
+#
+# Порядок external_systems важен: специфичные kinds должны идти раньше общих
+# (database — последним). Все regex компилируются с re.IGNORECASE.
+
+languages:
+  java: [".java"]
+  typescript: [".ts"]
+  tsx: [".tsx"]
+  python: [".py"]
+  cpp: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h"]
+  c: [".c"]
+  go: [".go"]
+  csharp: [".cs"]
+
+http_clients:
+  - requests
+  - httpx
+  - aiohttp
+  - urllib3
+  - urllib.request
+  - tornado.httpclient
+  - treq
+  - grequests
+  - axios
+  - fetch
+  - got
+  - node-fetch
+  - undici
+  - superagent
+  - ky
+  - http.request
+  - https.request
+  - resttemplate
+  - webclient
+  - okhttp
+  - httpclient
+  - feign
+  - retrofit
+  - restclient
+  - asynchttpclient
+  - unirest
+  - java.net.http
+  - restsharp
+  - webrequest
+  - httpwebrequest
+  - flurl
+  - refit
+  - getasync
+  - postasync
+  - putasync
+  - deleteasync
+  - sendasync
+  - getstringasync
+  - postasjsonasync
+  - http.get
+  - http.post
+  - http.client
+  - resty
+  - gorequest
+  - sling
+  - curl
+  - curl_easy_perform
+  - cpprest
+  - httplib
+  - poco::net::httpclientsession
+  - "cpr::"
+  - cprget
+
+external_systems:
+  - kind: redis
+    pattern: '(redis|jedis|lettuce|redisson|ioredis|go-redis|stackexchange\.redis|valkey)'
+  - kind: mongodb
+    pattern: '(mongo|mongotemplate|mongoose|mongoengine|mongodb)'
+  - kind: neo4j
+    pattern: '(neo4j|org\.neo4j|cypher|janusgraph|arangodb)'
+  - kind: elasticsearch
+    pattern: '(elasticsearch|opensearch|meilisearch|solr)'
+  - kind: rabbitmq
+    pattern: '(rabbit|pika|amqp|rabbittemplate|amqplib|amqp091|amqp10)'
+  - kind: kafka
+    pattern: '(kafka|kafkatemplate|confluent|kafkajs|sarama|franz-go|kafka-go)'
+  - kind: jms
+    pattern: '(jms|activemq|ibmmq|ibm.?mq|artemis|jmslistener|jmstemplate)'
+  - kind: nats
+    pattern: '(nats|stan\.|nats\.connect)'
+  - kind: sqs
+    pattern: '(amazonsqs|\bsqs\b)'
+  - kind: pubsub
+    pattern: '(pubsub|google\.cloud\.pubsub|azureservicebus|servicebus)'
+  - kind: memcached
+    pattern: '(memcache|memcached|pymemcache|aiomcache)'
+  - kind: postgresql
+    pattern: '(postgres|psycopg|asyncpg|jdbc|jdbctemplate|r2dbc|pgx)'
+  - kind: s3
+    pattern: '(\bs3\b|boto3|aws-sdk/client-s3|minio|gcs|azure.?blob|blobstorage)'
+  - kind: database
+    pattern: '(sqlalchemy|datasource|repository|mybatis|hibernate|dbcontext|entityframework|gorm|sqlx|database/sql|peewee|drizzle|knex|sequelize|prisma|typeorm|sqlserver|mysql|sqlite|oracle|mssql|mariadb|cassandra|dynamodb|cosmos)'
+
+generic_methods:
+  execute: [postgresql, database]
+  query: [postgresql, database]
+  queryForObject: [postgresql, database]
+  commit: [postgresql, database]
+  add: [postgresql, database]
+  refresh: [postgresql, database]
+  flush: [postgresql, database]
+  fetchone: [postgresql, database]
+  fetchall: [postgresql, database]
+  get: [redis, memcached]
+  set: [redis, memcached]
+  hget: [redis]
+  hset: [redis]
+  xadd: [redis]
+  xread: [redis]
+  put_object: [s3]
+  get_object: [s3]
+  upload: [s3]
+  run: [neo4j]
+  send: [kafka, nats, sqs]
+  send_message: [kafka, pubsub]
+  publish: [rabbitmq, kafka, pubsub, nats]
+  basic_publish: [rabbitmq]
+  consume: [kafka, rabbitmq, jms]
+  poll: [kafka, jms, sqs]
+  receive: [jms, rabbitmq, sqs]
+  sendMessage: [sqs, jms]
+  basic_consume: [rabbitmq]
+
+consumer_annotations:
+  - annotation: RabbitListener
+    kind: rabbitmq
+  - annotation: KafkaListener
+    kind: kafka
+  - annotation: JmsListener
+    kind: jms
+  - annotation: StreamListener
+    kind: rabbitmq
+  - annotation: EventPattern
+    kind: mq
+  - annotation: MessagePattern
+    kind: mq
+  - annotation: shared_task
+    kind: celery
+  - annotation: celery.task
+    kind: celery
+  - annotation: app.task
+    kind: celery
+
+cache_receivers:
+  - redis
+  - valkey
+  - jedis
+  - lettuce
+  - redisson
+  - redistemplate
+  - stringredistemplate
+  - redisclient
+  - redisops
+  - valueops
+  - memcache
+  - memcached
+  - pymemcache
+  - aiomcache

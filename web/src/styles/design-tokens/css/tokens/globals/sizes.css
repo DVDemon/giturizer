@@ -1,0 +1,30 @@
+:root {
+    --size-border-radius-x1: 2px;
+    --size-border-radius-x2: 4px;
+    --size-border-radius-x3: 6px;
+    --size-border-radius-x4: 8px;
+    --size-border-radius-x5: 10px;
+    --size-border-radius-x6: 12px;
+    --size-border-radius-x8: 16px;
+    --size-border-radius-x10: 20px;
+    --size-border-radius-x12: 24px;
+    --size-border-radius-x15: 30px;
+    --size-border-radius-circle: 50%;
+    --size-border-width-regular: 1px;
+    --size-control-height-small: 40px;
+    --size-control-height-medium: 48px;
+    --size-control-height-large: 56px;
+    --size-icon-small: 18px;
+    --size-icon-medium: 20px;
+    --size-icon-large: 24px;
+    --size-spacing-x1: 4px;
+    --size-spacing-x2: 8px;
+    --size-spacing-x3: 12px;
+    --size-spacing-x4: 16px;
+    --size-spacing-x5: 20px;
+    --size-spacing-x6: 24px;
+    --size-spacing-x7: 28px;
+    --size-spacing-x8: 32px;
+    --size-spacing-x9: 36px;
+    --size-spacing-x10: 40px;
+}

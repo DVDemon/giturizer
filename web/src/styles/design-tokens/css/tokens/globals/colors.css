@@ -1,0 +1,19 @@
+:root {
+    --color-background-brand: #fdd835;
+    --color-background-brand-hover: #fdc435;
+    --color-background-brand-pressed: #fdb435;
+    --color-background-backdrop: rgba(0, 0, 0, 0.48);
+    --color-background-white: #ffffff;
+    --color-divider-grey: rgba(25, 28, 52, 0.12);
+    --color-opacity-disabled: 0.48;
+    --color-text-black-active: rgba(9, 11, 22, 0.94);
+    --color-text-grey-inactive: rgba(25, 28, 52, 0.7);
+    --color-text-grey-disabled: rgba(25, 28, 52, 0.48);
+    --color-text-white-inverse: #ffffff;
+    --color-text-dark-active: rgba(0, 0, 0, 0.87);
+    --color-text-dark-inactive: rgba(0, 0, 0, 0.6);
+    --color-text-dark-disabled: rgba(0, 0, 0, 0.38);
+    --color-text-light-active: rgba(255, 255, 255, 0.87);
+    --color-text-light-inactive: rgba(255, 255, 255, 0.6);
+    --color-text-light-disabled: rgba(255, 255, 255, 0.38);
+}

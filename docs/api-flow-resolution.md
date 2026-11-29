@@ -1,143 +1,257 @@
 # Как резолвятся API-flow
 
-Документ описывает фактический алгоритм P2: как из исходного кода получается
-массив `api_flows` — «входная API-операция → цепочка вызовов → внешний вызов».
+Документ описывает фактический алгоритм **API-flow**: как из исходного кода получается
+массив `api_flows` — «входная операция → цепочка вызовов → внешний вызов» — и как этот
+механизм устроен, что запускает анализ, какие модули и маркеры используются и как его
+расширять под новые языки/фреймворки.
 
 Связанные документы:
 
-- [План API-flow](plan/api-flow-analysis.md)
 - [ADR-0023: Tree-sitter syntax-index](adr/0023-tree-sitter-syntax.md)
 - [ADR-0024: call graph handler → outbound](adr/0024-outbound-callgraph.md)
 - [ADR-0025: не-HTTP внешние вызовы](adr/0025-external-services-flow.md)
+- [ADR-0026: C++/POCO в API-flow](adr/0026-poco-cpp.md)
+- [План API-flow](plan/api-flow-analysis.md)
 
-## 1. Общая схема
+---
 
-```mermaid
-flowchart LR
-    R[Репозиторий] --> S[Tree-sitter syntax-index]
-    S --> H[Route/handler detection]
-    S --> M[Methods + calls + types]
-    H --> B[Call graph BFS от handler]
-    M --> B
-    B --> C{Terminal?}
-    C -->|HTTP client / Feign| F[outbound_calls]
-    C -->|DB / cache / MQ / S3| F
-    C -->|обычный метод| B
-    F --> A[artifact syntax]
-    F --> J[/report → api_flows/]
-    J --> U[UI: вкладка API-потоки]
+## 1. Что такое `api_flows`
+
+`api_flows` — список «потоков». Каждый поток отвечает на вопрос: **когда вызывается
+входная операция, куда в итоге уходит вызов** (HTTP-сервис, БД, кэш, очередь, object
+storage, search-индекс и т.д.).
+
+```json
+{
+  "input": {
+    "operation": "POST /orders/{}/pay",
+    "source": "http",
+    "service": "products-service",
+    "handler": { "file": "OrderController.java", "line": 42, "symbol": "pay" }
+  },
+  "path": [
+    { "symbol": "pay", "class": "OrderController", "file": "OrderController.java", "line": 42 },
+    { "symbol": "charge", "class": "BillingService", "file": "BillingService.java", "line": 17 }
+  ],
+  "output": {
+    "callee": "restTemplate.exchange",
+    "file": "BillingClient.java",
+    "line": 57,
+    "urls": ["/api/v1/invoices"],
+    "targets": [],
+    "kind": "http"
+  },
+  "confidence": 0.75,
+  "status": "partial"
+}
 ```
 
-Основные файлы:
+Поля:
 
-- [`analyzer/syntax/index.py`](../backend/src/archdiscovery/analyzer/syntax/index.py) — syntax-index;
-- [`analyzer/syntax/routes.py`](../backend/src/archdiscovery/analyzer/syntax/routes.py) — endpoint → handler;
-- [`analyzer/syntax/callgraph.py`](../backend/src/archdiscovery/analyzer/syntax/callgraph.py) — call graph и классификация;
-- [`analyzer/syntax/analyze.py`](../backend/src/archdiscovery/analyzer/syntax/analyze.py) — сборка artifact;
-- [`pipeline/report.py`](../backend/src/archdiscovery/pipeline/report.py) — `api_flows` в отчёте;
-- [`services/report.py`](../backend/src/archdiscovery/services/report.py) — ленивое добавление для старых запусков;
-- [`web/src/components/ApiFlowsPanel.tsx`](../web/src/components/ApiFlowsPanel.tsx) — вкладка UI.
+| Поле | Значение |
+|---|---|
+| `input.operation` | нормализованная входная операция: `METHOD /path` для HTTP, `CONSUME <topic>` для MQ |
+| `input.source` | тип входной точки: `http`, `rabbitmq`, `kafka`, `jms`, `nats`, `celery`, `mq` |
+| `input.service` | сервис, выставляющий интерфейс (проставляется в отчёте, см. §7.3) |
+| `input.handler` | файл/строка/symbol входного метода |
+| `path` | цепочка методов от входной точки до внешнего вызова |
+| `output` | внешний вызов: callee, файл/строка, URL-литералы, string-литералы, `kind` |
+| `confidence` / `status` | оценка достоверности (`partial` до P3) |
 
-## 2. Шаг 1: syntax-index
+---
 
-Анализатор запускается в контейнере `analyzer` и обрабатывает Java, TypeScript/TSX,
-Python и C++ (POCO).
+## 2. Триггеры: когда запускается анализ
 
-Правила обхода:
+API-flow строится **внутри** общего пайплайна анализа репозитория
+(`services/pipeline.py`), а не отдельным шагом.
 
-- расширения: `.java`, `.ts`, `.tsx`, `.py`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.h`;
-- исключаются каталоги: `.git`, `node_modules`, `vendor`, `target`, `build`,
-  `dist`, `generated`, `test`, `tests`, `fixtures`;
-- файлы больше 2 МБ пропускаются;
-- ошибка парсинга одного файла попадает в `errors`, остальные файлы продолжают
-  обрабатываться;
-- языки ограничиваются теми, что нашёл `detect_technologies` (Java,
-  JavaScript/TypeScript, Python).
+1. Пользователь создаёт проект и запускает анализ (`POST /api/projects/{id}/runs`).
+2. Очередь задач (PostgreSQL, один воркер) берёт запуск и выполняет
+   `execute_run`: клон → `detect_technologies` → анализаторы.
+3. `detect_technologies` определяет языки (`Python`, `Java`,
+   `JavaScript/TypeScript`, `C++`, `C`, `C#`, `Go`, ...).
+4. По списку языков пайплайн вызывает **syntax-анализатор**
+   (`dispatch_syntax_analyzer`), если найден хотя бы один из поддерживаемых языков.
+   Маппинг — `SYNTAX_LANGUAGES`:
 
-Для каждого файла Tree-sitter извлекает:
+```text
+Java                → java
+JavaScript/TS       → typescript
+Python              → python
+C++                 → cpp
+C                   → c
+C#                  → csharp
+Go                  → go
+```
+
+5. syntax-анализатор пишет artifact `syntax.json`, из которого
+   `outbound_calls` затем попадают в единый отчёт как `api_flows`.
+
+Дополнительно, для «старых» запусков, где снапшот отчёта уже сохранён,
+`services/report.py` **лениво** подставляет `api_flows` из artifact `syntax` при каждом
+чтении `GET /api/runs/{id}/report`.
+
+---
+
+## 3. Анализаторы и что они используют
+
+API-flow базируется на **Tree-sitter** (syntax-index + call graph). Другие анализаторы
+не участвуют напрямую в построении `api_flows`, но дополняют картину:
+
+| Анализатор | Роль | Отношение к api_flows |
+|---|---|---|
+| **Tree-sitter syntax-index** | routes/handlers/consumers, методы, вызовы, типы | **основной источник `api_flows`** |
+| ArchGuard scanner | семантический анализ (Java/Kotlin/C#/TS/Python/Go), API/БД | дополняет покрытие, не строит `api_flows` |
+| doxygen / C++ | include-граф, call-граф C++ | дополняет C++ покрытие |
+| frontend analyzer | React API-index, routes/ui-flows | отдельный artifact, не `api_flows` |
+| annotations/openapi/grpc/graphql | каталог API (`report.api`) | источник маппинга `operation → service` (§7.3) |
+
+Модули Tree-sitter (пакет `archdiscovery.analyzer.syntax`):
+
+| Файл | Назначение |
+|---|---|
+| [`markers.py`](../backend/src/archdiscovery/analyzer/syntax/markers.py) | все маркеры: HTTP-клиенты, внешние системы, generic-методы, консьюмеры, кэш-приёмники |
+| [`index.py`](../backend/src/archdiscovery/analyzer/syntax/index.py) | syntax-index: imports/классы/методы/аннотации/вызовы/типы |
+| [`routes.py`](../backend/src/archdiscovery/analyzer/syntax/routes.py) | HTTP-handler'ы и MQ-консьюмеры (стартовые точки) |
+| [`callgraph.py`](../backend/src/archdiscovery/analyzer/syntax/callgraph.py) | BFS по call graph + классификация внешнего вызова |
+| [`analyze.py`](../backend/src/archdiscovery/analyzer/syntax/analyze.py) | сборка artifact `syntax` |
+
+Плюс:
+
+- [`pipeline/report.py`](../backend/src/archdiscovery/pipeline/report.py) — `api_flows`
+  в отчёте + `input.service`;
+- [`services/report.py`](../backend/src/archdiscovery/services/report.py) — ленивая
+  подстановка для старых снапшотов;
+- [`web/src/components/ApiFlowsPanel.tsx`](../web/src/components/ApiFlowsPanel.tsx) — UI.
+
+---
+
+## 4. Шаг 1: syntax-index
+
+`analyzer/syntax/analyze.py` обходит файлы репозитория.
+
+### 4.1. Языки и расширения
+
+| Язык | Расширения |
+|---|---|
+| java | `.java` |
+| typescript | `.ts`, `.tsx` |
+| python | `.py` |
+| cpp | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.h` |
+| c | `.c` |
+| go | `.go` |
+| csharp | `.cs` |
+
+### 4.2. Исключения
+
+- каталоги: `.git`, `node_modules`, `vendor`, `target`, `build`, `dist`, `generated`,
+  `test`, `tests`, `fixtures`;
+- файлы > 2 МБ;
+- ошибка парсинга одного файла → в `errors`, остальные продолжают обрабатываться.
+
+### 4.3. Что извлекается из каждого файла
 
 | Данные | Пример |
 |---|---|
-| imports/includes | `org.springframework.data.redis...`, `import httpx` |
-| классы/интерфейсы | `ProjectService`, `BillingClient` |
+| imports/includes | `org.springframework.data.redis...`, `import httpx`, `using System.Net.Http`, `#include <...>` |
+| классы/интерфейсы/структуры | `ProjectService`, `BillingClient`, `struct Handler`, `type Handler struct` |
 | методы/функции | имя, класс, файл, строки, диапазон байт |
-| аннотации/декораторы | `@PostMapping("/{id}")`, `@router.post` |
-| вызовы | callee, caller, строка, аргументы-литералы, URL |
-| type hints | `service: ProjectService`, `BillingService service`, `private billing: BillingService` |
+| аннотации/декораторы/атрибуты | `@PostMapping("/{id}")`, `@router.post`, `[HttpGet]` |
+| вызовы | callee, caller, строка, string-литералы, URL-литералы |
+| type hints | `service: ProjectService`, `BillingService service`, `PostgresStore& store_`, `*Handler` (Go receiver) |
 
-### 2.1. Типы receiver’ов
+Для Go receiver-тип метода извлекается из сигнатуры:
 
-Для разрешения `service.create()` недостаточно имени метода: `create` может быть
-у нескольких классов. Типы выводятся так:
-
-- class-level: типы полей/параметров класса;
-- method-level: параметры и локальные объявления метода;
-- Python/TS: `name: Type` (включая constructor params NestJS);
-- Java: `Type name` для полей/параметров/локальных переменных;
-- C++: `Type& name` / `Type* name` (POCO-компоненты вроде `PostgresStore& store_`).
-
-Итоговая карта `method["types"]` объединяет типы класса и метода. Это позволяет
-отличить `ProjectService.create` от `OtherService.create`.
-
-Пример:
-
-```python
-@router.post("/api/projects")
-def create_project(service: ProjectService = Depends(get_project_service)):
-    return service.create(payload)
+```go
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) { ... }
+// class = "Handler", symbol = "Get"
 ```
 
-`service` получает тип `ProjectService`, поэтому `service.create` разрешается в
-`ProjectService.create`.
+### 4.4. Вывод типов receiver’ов
 
-## 3. Шаг 2: endpoint → handler
+Для разрешения `service.create()` нужен тип `service`:
 
-Handler — это функция/метод, зарегистрированный фреймворком как HTTP endpoint.
-Не любой файл с импортом API-клиента и не клиентский интерфейс.
+- class-level: типы полей/параметров класса;
+- method-level: параметры и локальные объявления;
+- Python/TS: `name: Type` (включая constructor params NestJS);
+- Java: `Type name` для полей/параметров/локальных переменных;
+- C++: `Type& name` / `Type* name` / `Type::method`;
+- Go: receiver `func (h *Handler) ...`.
 
-### 3.1. Поддерживаемые паттерны
+Карта `method["types"]` = class types + method types. Это отличает
+`ProjectService.create` от `OtherService.create`.
+
+---
+
+## 5. Шаг 2: стартовые точки
+
+Стартовая точка — это входная операция, от которой начинается BFS. Их два вида.
+
+### 5.1. HTTP-handler'ы
+
+Функция/метод, зарегистрированный фреймворком как HTTP endpoint. Клиентские
+интерфейсы (`@FeignClient`, `@HttpClient`) **не** считаются входным API.
 
 | Язык / фреймворк | Признак | Confidence |
 |---|---|---|
-| Java Spring | `@RestController`/`@Controller` + `@RequestMapping`, `@GetMapping`, `@PostMapping`, ... | 0.95 |
+| Java Spring | `@RestController`/`@Controller` + `@RequestMapping`/`@GetMapping`/... | 0.95 |
 | Java JAX-RS | `@Path` + `@GET`/`@POST`/... | 0.85 |
 | NestJS | `@Controller` + `@Get`/`@Post`/... | 0.90 |
 | Express/Fastify | `app.get/post`, `router.get/post`, `fastify.get/post` | 0.60 |
-| FastAPI | `@router.post`, `@app.get`, ... + `APIRouter(prefix=...)` | 0.90 |
+| FastAPI | `@router.post`, `@app.get`, `APIRouter(prefix=...)` | 0.90 |
 | Flask | `@app.route(..., methods=[...])` | 0.80 |
-| C++ POCO | класс : `HTTPRequestHandler`, `dispatch`/`handleRequest`, условия `method` + `segments` | 0.80 |
+| C++ POCO | класс `HTTPRequestHandler`, `dispatch`/`handleRequest`, `method` + `segments` | 0.80 |
+| C++ userver | класс `HttpHandler(Base/JsonBase)` + `HandleRequestThrow`/`HandleRequest`; path из `kName` | 0.70 |
+| C++ boost::asio / boost::beast | функция `handle_request(http::request/response)` | 0.60 |
+| Go (gin/echo/chi) | `r.GET("/path", handler)` — AST re-parse, извлечение метода/пути/имени handler | 0.60 |
+| C# (ASP.NET Core) | атрибуты `[HttpGet]`, `[HttpPost]`, `[HttpPut]`, `[HttpDelete]`, `[HttpPatch]` | 0.85 |
 
-Клиентские интерфейсы исключаются:
+Нормализация пути:
 
-- `@FeignClient`-классы не считаются входными API;
-- методы интерфейсов без контроллера не дают route;
-- декораторы/аннотации привязываются к ближайшему class/function owner по
-  диапазонам, а не к «текущей функции» (декоратор стоит до объявления).
+- class/method path склеиваются;
+- `{id}` и `:id` → `{}`;
+- метод в верхний регистр.
 
-### 3.2. Нормализация пути
+### 5.2. MQ-консьюмеры (как начало цепочки)
 
-- class-level prefix + method path:
-  `@RequestMapping("/orders")` + `@PostMapping("/{id}/pay")`
-  → `POST /orders/{}/pay`;
-- `{id}` и `:id` нормализуются в `{}`;
-- HTTP-метод приводится к верхнему регистру.
+Консьюмер — функция/метод, которая **читает** сообщения из очереди/топика. Это
+вторая категория стартовых точек: цепочка строится от консьюмера к его внешним
+вызовам.
 
-### 3.3. Confidence
+| Аннотация/декоратор | `input.source` | Пример |
+|---|---|---|
+| `@RabbitListener`, `@StreamListener` | `rabbitmq` | Spring |
+| `@KafkaListener` | `kafka` | Spring |
+| `@JmsListener` | `jms` | Spring |
+| `@EventPattern`, `@MessagePattern` | `mq` | NestJS |
+| `@shared_task`, `@app.task`, `@celery.task` | `celery` | Celery |
 
-Значения из таблицы выше попадают в handler, но не в `api_flows`; для flow
-confidence определяется отдельно (см. §6).
+Для консьюмера операция формируется как `CONSUME <topic/queue>` (topic извлекается из
+`topics=`/`queues=`/`destination=`/`value=`/`pattern=` или первого string-литерала).
 
-## 4. Шаг 3: call graph от handler
+```java
+@KafkaListener(topics = "orders")
+public void listen(String message) { repo.save(message); }
+```
 
-### 4.1. Индексация
+→ `input.operation = "CONSUME orders"`, `input.source = "kafka"`.
+
+> Go/C#-консьюмеры (sarama/amqp `Consume`, Confluent.Kafka `Consume()`-polling) пока
+> не детектируются статически — это отдельная доработка.
+
+---
+
+## 6. Шаг 3: call graph (BFS)
+
+### 6.1. Индексация
 
 - `methods` группируются по имени;
 - вызовы группируются по ключу `(file, owner_class, caller)`;
-- Feign-клиенты (`@FeignClient`, `@HttpClient`) помечаются как terminal-классы.
+- Feign/HttpClient-классы помечаются как terminal.
 
-### 4.2. Стартовая точка
+### 6.2. Поиск стартового метода
 
-Для каждого handler ищется метод с совпадением:
+Для каждой стартовой точки ищется метод с совпадением:
 
 ```text
 file == handler.file
@@ -145,152 +259,171 @@ name == handler.symbol
 class == handler.class (если задан)
 ```
 
-Если метод не найден — handler пропускается.
+Если метод не найден — точка пропускается.
 
-### 4.3. Разрешение вызываемого метода
+### 6.3. Разрешение `receiver.method`
 
-Для вызова `receiver.method`:
+Для вызова `service.create()`:
 
 1. `this.`/`self.` отбрасывается;
 2. receiver ищется в `method["types"]` (вывод типов);
-3. если тип найден — берутся методы этого класса с именем `method`;
-4. иначе проверяется точное имя класса-receiver;
+3. если тип найден — берутся методы этого класса с именем `create`;
+4. иначе — точное имя класса-receiver;
 5. `this`/`self` → методы текущего класса;
 6. неизвестный receiver:
-   - если метод с таким именем **единственный** — он выбирается;
-   - если методов несколько — вызов **не размножается** по всем классам;
+   - единственный кандидат → выбирается;
+   - несколько кандидатов → **не размножается** по всем классам;
 7. без receiver — сначала методы текущего класса, затем единственный кандидат.
 
-Это ключевая защита от комбинаторного взрыва: в BeeAtlas первый вариант дал
-9 562 «потока», после ограничения — 100 HTTP-кандидатов, затем с внешними
-сервисами — 801 кандидат.
+Это защита от комбинаторного взрыва: без ограничения один запуск BeeAtlas давал
+9562 «потока».
 
-### 4.4. Обход
+### 6.4. Параметры обхода
 
-- BFS от handler;
-- `visited` — глобальный на handler, а не на путь;
+- BFS от стартовой точки;
+- `visited` — глобальный на стартовую точку (не на путь);
 - глубина ≤ **6**;
-- ≤ **50** outbound-кандидатов на handler;
-- при terminal-вызове записывается путь `handler → ... → client` и обход этой
-  ветки прекращается;
-- результат дедуплицируется по `(input.operation, path, output.file, output.line)`.
+- ≤ **50** outbound-кандидатов на стартовую точку;
+- terminal-вызов записывает путь и прекращает обход ветки;
+- результат дедуплицируется по `(operation, path, output.file, output.line)`.
 
-## 5. Шаг 4: классификация внешнего вызова
+---
 
-### 5.1. HTTP
+## 7. Шаг 4: классификация внешнего вызова
 
-HTTP-вызов определяется по:
+Логика в [`callgraph.py`](../backend/src/archdiscovery/analyzer/syntax/callgraph.py):
+функция `_external_kind()`. Порядок проверок:
 
-- callee: `axios`, `fetch`, `httpx`, `requests`, `aiohttp`, `RestTemplate`,
-  `WebClient`, `OkHttp`, `HttpClient`, `HttpService`, `superagent`;
-- Feign-классу (`@FeignClient`) или `@HttpClient`;
-- наличию URL-литерала.
+1. **HTTP** — если callee содержит HTTP-клиент-маркер или `http_client_like`.
+2. **Не-HTTP** — callee + имена target-классов против `EXTERNAL_PATTERNS`.
+3. **Generic-методы** — имя метода + imports исходного файла, с защитой приёмника
+   для кэша.
 
-`kind = "http"`.
+### 7.1. HTTP-клиенты (`HTTP_CLIENT_MARKERS`)
 
-### 5.2. Не-HTTP
-
-Проверяется callee + имена target-классов:
-
-| kind | Маркеры |
+| Язык | Маркеры |
 |---|---|
-| `postgresql` | postgres, psycopg, asyncpg, jdbc, jdbctemplate, r2dbc, Poco Data/PostgreSQL |
-| `database` | sqlalchemy, datasource, repository |
-| `redis` | redis, jedis, lettuce, redisson, ioredis, redis++ |
-| `s3` | s3, boto3, aws-sdk/client-s3, minio |
-| `rabbitmq` | rabbit, pika, amqp, rabbittemplate, AmqpClient |
-| `kafka` | kafka, kafkatemplate, confluent, kafkajs |
-| `neo4j` | neo4j, org.neo4j, cypher |
-| `mongodb` | mongo, mongotemplate |
-| `elasticsearch` | elasticsearch, opensearch |
+| Python | `requests`, `httpx`, `aiohttp`, `urllib3`, `urllib.request`, `tornado.httpclient`, `treq`, `grequests` |
+| Node/TS | `axios`, `fetch`, `got`, `node-fetch`, `undici`, `superagent`, `ky`, `http(s).request` |
+| Java | `resttemplate`, `webclient`, `okhttp`, `httpclient`, `feign`, `retrofit`, `restclient`, `asynchttpclient`, `unirest`, `java.net.http` |
+| C# | `restsharp`, `webrequest`, `httpwebrequest`, `flurl`, `refit`, `getasync`, `postasync`, `putasync`, `deleteasync`, `sendasync`, `getstringasync`, `postasjsonasync` |
+| Go | `http.get`, `http.post`, `http.client`, `resty`, `gorequest`, `sling` |
+| C/C++ | `curl`, `curl_easy_perform`, `cpprest`, `httplib`, `poco::net::httpclientsession`, `cpr::`, `cprget` |
 
-Дополнительно для типовых методов используются imports **исходного файла**:
+Дополнительно: Feign-класс (`@FeignClient`/`@HttpClient`) и URL-литерал делают вызов
+HTTP. `kind = "http"`.
 
-- `execute`, `query`, `queryForObject`, `commit`, `add`, `refresh`, `flush`,
-  `fetchone`, `fetchall` → PostgreSQL/database;
-- `send`, `send_message`, `consume` → Kafka;
-- `publish`, `basic_publish` → RabbitMQ/Kafka;
-- `get`, `set`, `hget`, `hset` → Redis;
-- `put_object`, `get_object` → S3.
+### 7.2. Внешние системы (`EXTERNAL_PATTERNS`)
 
-Импорты target-файла **не** делают вызов внешним: иначе `service.create()` в
-файле с SQLAlchemy ошибочно считался бы БД-вызовом. Внешность определяется
-callee, target-классом (`*Repository`, `*Client`) или явным generic-методом.
+| kind | Маркеры (callee / target-класс) |
+|---|---|
+| `redis` | redis, jedis, lettuce, redisson, ioredis, go-redis, stackexchange.redis, valkey |
+| `memcached` | memcache, memcached, pymemcache, aiomcache |
+| `mongodb` | mongo, mongotemplate, mongoose, mongoengine |
+| `neo4j` | neo4j, org.neo4j, cypher, janusgraph, arangodb |
+| `elasticsearch` | elasticsearch, opensearch, meilisearch, solr |
+| `postgresql` | postgres, psycopg, asyncpg, jdbc, jdbctemplate, r2dbc, pgx |
+| `database` | sqlalchemy, datasource, repository, mybatis, hibernate, dbcontext, entityframework, gorm, sqlx, database/sql, peewee, drizzle, knex, sequelize, prisma, typeorm, sqlserver, mysql, sqlite, oracle, mssql, mariadb, cassandra, dynamodb, cosmos |
+| `rabbitmq` | rabbit, pika, amqp, rabbittemplate, amqplib, amqp091, amqp10 |
+| `kafka` | kafka, kafkatemplate, confluent, kafkajs, sarama, franz-go, kafka-go |
+| `jms` | jms, activemq, ibmmq, ibm.mq, artemis, jmslistener, jmstemplate |
+| `nats` | nats, stan., nats.connect |
+| `sqs` | amazonsqs, `\bsqs\b` |
+| `pubsub` | pubsub, google.cloud.pubsub, azureservicebus, servicebus |
+| `s3` | s3, boto3, aws-sdk/client-s3, minio, gcs, azure.blob, blobstorage |
 
-### 5.3. Результат
+### 7.3. Generic-методы (`GENERIC_EXTERNAL_METHODS`)
+
+Имя метода слишком общее (`get`, `set`, `execute`, `publish`...), поэтому внешность
+определяется по **imports исходного файла**:
+
+| Метод | Возможные kinds |
+|---|---|
+| `execute`, `query`, `queryForObject`, `commit`, `add`, `refresh`, `flush`, `fetchone`, `fetchall` | postgresql, database |
+| `get`, `set`, `hget`, `hset`, `xadd`, `xread` | redis, memcached |
+| `put_object`, `get_object`, `upload` | s3 |
+| `run` | neo4j |
+| `send`, `send_message`, `publish`, `basic_publish`, `basic_consume` | kafka, rabbitmq, pubsub, nats |
+| `consume`, `poll`, `receive` | kafka, rabbitmq, jms, sqs |
+| `sendMessage` | sqs, jms |
+
+**Защита от ложных срабатываний:**
+
+- imports **target-файла** не учитываются: иначе `service.create()` в файле с
+  SQLAlchemy считался бы БД-вызовом.
+- Для cache-методов (`get`/`set`/`hget`/`hset`/`xadd`/`xread`) требуется
+  redis/memcached-подобный **приёмник** (`CACHE_RECEIVER_RE`): `jsonNode.get("field")`
+  (Jackson) и голый `get()` не классифицируются как Redis.
+- `sendMessage*` больше не матчится паттерном `sqs` — метод `sendMessageToProcess`
+  внутреннего сервиса резолвится дальше до реального RabbitMQ-вызова.
+
+### 7.4. Результат классификации
 
 ```json
 {
   "output": {
-    "callee": "self._session.add",
-    "file": "services/projects.py",
-    "line": 28,
-    "urls": [],
+    "callee": "restTemplate.exchange",
+    "file": "BillingClient.java",
+    "line": 57,
+    "urls": ["/api/v1/invoices"],
     "targets": [],
-    "kind": "database"
-  },
-  "confidence": 0.65,
-  "status": "partial"
+    "kind": "http"
+  }
 }
 ```
 
-`targets` — строковые литералы аргументов (до 5); для Redis это может быть ключ,
-для Kafka — topic, для S3 — bucket/key, если они переданы литералом.
+- `urls` — URL-литералы в аргументах;
+- `targets` — до 5 string-литералов (для Redis — ключ, Kafka — topic, S3 — bucket/key).
 
-## 6. Confidence и status
+---
 
-Сейчас все P2-потоки имеют `status = "partial"`.
+## 8. Шаг 5: confidence, status и сервис
 
-| Условие | Confidence |
-|---|---|
-| Внешний вызов с URL-литералом | 0.75 |
-| Внешний вызов без URL | 0.65 |
+- `status = "partial"` (P2);
+- `confidence = 0.75`, если у внешнего вызова есть URL-литерал, иначе `0.65`;
+- `input.service` проставляется в [`pipeline/report.py`](../backend/src/archdiscovery/pipeline/report.py)
+  (`attach_flow_services`) по маппингу `operation → service` из `report.api`
+  (annotations/OpenAPI/gRPC/GraphQL/syntax-handler'ы); fallback — `_service_from_source`
+  по файлу handler.
 
-`resolved` появится в P3, когда будет найдена конкретная внешняя операция
-(метод + path/operation) и/или endpoint из каталога.
+`resolved` появится в P3 (конкретная внешняя операция/endpoint).
 
-## 7. Куда попадает результат
+---
 
-1. `analyzer.syntax` пишет artifact `syntax.json`:
-   - `handlers`;
-   - `outbound_calls`;
-   - `stats`, `errors`.
-2. Worker сохраняет artifact `syntax` в `run_artifacts`.
-3. `build_report` добавляет `api_flows` из `outbound_calls`.
-4. Для старых запусков `get_run_report` лениво добавляет `api_flows` из artifact
-   и обновляет снапшот.
-5. `GET /api/runs/{id}/report` отдаёт:
+## 9. Куда попадает результат
+
+1. `analyzer.syntax` пишет `syntax.json`:
 
 ```json
 {
-  "technologies": [],
-  "api": [],
-  "deployment": [],
-  "api_flows": []
+  "handlers": [...],
+  "consumers": [...],
+  "outbound_calls": [...],
+  "stats": { "files": 0, "handlers": 0, "consumers": 0, "outbound_calls": 0, "languages": [] },
+  "errors": []
 }
 ```
 
-6. UI читает `api_flows` из отчёта и показывает вкладку **API-потоки**.
-   Если массив пуст — вкладка скрыта.
-7. Вкладка группирует записи по `input.operation`:
-   - количество цепочек вызовов;
-   - количество внешних систем (тип + host для абсолютного URL);
-   - фильтры по тексту/типу, сортировка и пагинация;
-   - клик по строке открывает детальный экран с breadcrumbs и только
-     цепочками выбранной входной операции.
-
-Дополнительные endpoints:
+2. Пайплайн сохраняет artifact `syntax` в `run_artifacts`.
+3. `build_report` кладёт `outbound_calls` в `api_flows` и проставляет `input.service`.
+4. Для старых запусков `get_run_report` лениво добавляет `api_flows` и обновляет снапшот.
+5. Endpoints:
 
 ```text
-GET /api/runs/{id}/handlers
-GET /api/runs/{id}/outbound-calls
+GET /api/runs/{id}/report          → api_flows (в отчёте)
+GET /api/runs/{id}/handlers        → handlers
+GET /api/runs/{id}/outbound-calls  → outbound_calls
 ```
 
-## 8. Примеры
+6. UI (`ApiFlowsPanel`) группирует по `input.operation`, показывает цепочки/системы,
+   фильтры по тексту/сервису/внешней системе, сортировку и пагинацию; клик по строке
+   открывает детальный экран.
 
-### 8.1. Self Architecture: POST с DI
+---
 
-Код:
+## 10. Примеры
+
+### 10.1. HTTP-обработчик с DI (Python/FastAPI)
 
 ```python
 @router.post("/api/projects")
@@ -298,106 +431,122 @@ def create_project(service: ProjectService = Depends(get_project_service)):
     return service.create(payload)
 ```
 
-```python
-class ProjectService:
-    def create(self, payload):
-        self._session.add(...)
-        self._session.commit()
-        self._session.refresh(...)
-```
-
-Разбор:
-
-1. route: `POST /api/projects`, handler `create_project`;
-2. тип `service` → `ProjectService`;
-3. `service.create` → `ProjectService.create`;
-4. `self._session.add/commit/refresh` → `database`;
-5. результат:
+Разбор: route `POST /api/projects` → тип `service = ProjectService` →
+`ProjectService.create` → `self._session.add/commit/refresh` → `database`.
 
 ```text
 POST /api/projects
   create_project → create → self._session.add      database
-POST /api/projects
   create_project → create → self._session.commit   database
-POST /api/projects
   create_project → create → self._session.refresh  database
 ```
 
-Каждая операция — отдельная строка; это ожидаемо для P2.
-
-### 8.2. BeeAtlas: HTTP через RestTemplate
-
-```text
-GET /api/v1/influence/elements
-  getInfluenceElements
-  → getContextInfluenceElements
-  → getAllProductsInfo
-  → restTemplate.exchange("/api/v1/product/info")
-```
-
-- `kind = "http"`;
-- URL `/api/v1/product/info` попадает в `urls`;
-- confidence 0.75;
-- статус `partial` (внешняя операция ещё не сопоставлена).
-
-### 8.3. Feign
+### 10.2. MQ-консьюмер (Java/Spring Kafka)
 
 ```java
-@FeignClient(name = "billing")
-interface BillingClient {
-  @PostMapping("/api/v1/invoices")
-  void createInvoice(String body);
-}
+@KafkaListener(topics = "orders")
+public void listen(String message) { store.save(message); }
 ```
-
-`BillingClient` не считается входным API; его метод — terminal HTTP-клиент.
-Вызов из handler записывается как `kind = "http"`.
-
-### 8.4. C++/POCO
-
-```cpp
-if (method == "POST" && segments.size() == 1 && segments[0] == "users") {
-    createUser(request, response);
-    return;
-}
-```
-
-→ `POST /users`, handler `createUser`.
 
 ```text
-POST /users
-  createUser → store_.createUser       postgresql
-POST /users
-  createUser → cache_.set              redis
-POST /users
-  createUser → producer_.publish       rabbitmq
+CONSUME orders (source=kafka)
+  listen → save → jdbcTemplate.update   postgresql
 ```
 
-Тип `store_` берётся из `PostgresStore& store_`, `cache_` — из
-`RedisCache& cache_`, `producer_` — из `RabbitMQProducer& producer_`.
+### 10.3. Go (gin)
 
-## 9. Ограничения P2
+```go
+func init() { r.GET("/orders", getOrders) }
+func getOrders(w http.ResponseWriter, req *http.Request) {
+    http.Get("http://billing/api/v1/invoices")
+}
+```
+
+```text
+GET /orders
+  getOrders → http.Get   http
+```
+
+### 10.4. C# (ASP.NET Core)
+
+```csharp
+[HttpGet("/orders/{id}")]
+public void Get(int id) {
+    client.GetAsync("http://billing/api/v1/invoices");
+}
+```
+
+```text
+GET /orders/{}
+  Get → client.GetAsync   http
+```
+
+---
+
+## 11. Как расширять API-flow
+
+### 11.1. Добавить язык в syntax-index
+
+1. `index.py::LANGUAGE_BY_SUFFIX` — расширение → ключ парсера (`get_parser`).
+2. При необходимости — node-типы в `IMPORT_TYPES`/`CLASS_TYPES`/`FUNCTION_TYPES`/
+   `CALL_TYPES`/`ANNOTATION_TYPES`/`STRING_TYPES`.
+3. При необходимости — извлечение имени/класса/receiver (как `_go_receiver_class`).
+4. `analyze.py::SUPPORTED_LANGUAGES` + `pipeline.py::SYNTAX_LANGUAGES`.
+5. Тест в `tests/test_syntax_go_csharp.py`.
+
+### 11.2. Добавить route-паттерн фреймворка
+
+1. Новая функция `X_routes(file_entry[, repo_path])` в `routes.py`.
+2. Подключить ветку в `build_handlers`.
+3. Тест: fixture с route + внешний вызов.
+
+### 11.3. Добавить MQ-консьюмера
+
+1. Расширить `CONSUMER_ANNOTATION_RE` + `CONSUMER_KIND_BY_ANNOTATION` (или добавить
+   другую эвристику в `build_consumers`).
+2. Убедиться, что `input.source`/`operation` формируются корректно.
+
+### 11.4. Добавить HTTP-клиент или внешнюю систему
+
+Все маркеры вынесены в [profiles.yaml](../backend/src/archdiscovery/analyzer/syntax/profiles.yaml),
+загружаемый модулем `markers.py`:
+
+1. `http_clients` — список HTTP-клиент-маркеров;
+2. `external_systems` — `(kind, pattern)`; порядок важен: специфичные раньше общих
+   (`database` — последним);
+3. `generic_methods` — метод → список kinds;
+4. `consumer_annotations` — `(annotation, kind)` для MQ-консьюмеров;
+5. `cache_receivers` — приёмники для generic get/set (receiver-guard);
+6. `languages` — расширения файлов по языкам.
+
+Если нужен новый `kind` — добавить label в UI (`ApiFlowsPanel.kindLabel`) и, при
+необходимости, в `PROTOCOL_BY_IMAGE` C4-модели.
+
+---
+
+## 12. Ограничения (P2)
 
 - неизвестный receiver с несколькими одноимёнными методами не разрешается;
 - нет межпроцессного/межсервисного анализа;
-- URL из конфигов, env, service discovery, Feign `name` не резолвятся;
-- `api_flows` — кандидаты, а не подтверждённые внешние API-операции;
+- URL/DSN/host/topic/bucket из конфигов, env, service discovery, Feign `name` не резолвятся;
+- `api_flows` — кандидаты, а не подтверждённые операции;
 - `database` может означать любой SQL-репозиторий;
-- возможны ложные срабатывания на похожих именах (`fetchone` больше не
-  считается HTTP, но эвристики остаются);
-- FastAPI `include_router(prefix=...)` не суммируется с prefix роутера;
-- C++ поддерживает только POCO `dispatch`-паттерн; другие C++ фреймворки — P5;
-- Kotlin пока не входит в syntax-index;
+- возможны ложные срабатывания на похожих именах (эвристики);
+- C++ — только POCO `dispatch`; Go/C#-консьюмеры и Kotlin не покрыты;
 - нет runtime-трафика, DI-прокси и reflection.
 
-## 10. Диагностика
+---
+
+## 13. Диагностика
 
 ```bash
 # artifact syntax
-curl -s "$API/api/runs/$RUN_ID/results" | jq '.artifacts[] | select(.kind=="syntax") | .content.stats'
+curl -s "$API/api/runs/$RUN_ID/results" \
+  | jq '.artifacts[] | select(.kind=="syntax") | .content.stats'
 
-# handler'ы
-curl -s "$API/api/runs/$RUN_ID/handlers" | jq '.stats, .handlers[0]'
+# handler'ы и консьюмеры
+curl -s "$API/api/runs/$RUN_ID/results" \
+  | jq '.artifacts[] | select(.kind=="syntax") | .content | {handlers, consumers}'
 
 # внешние вызовы
 curl -s "$API/api/runs/$RUN_ID/outbound-calls" | jq '.stats, .calls[0]'
@@ -406,20 +555,10 @@ curl -s "$API/api/runs/$RUN_ID/outbound-calls" | jq '.stats, .calls[0]'
 curl -s "$API/api/runs/$RUN_ID/report" | jq '.api_flows | length'
 ```
 
-Если POST не найден:
+Если внешний вызов не найден:
 
-1. проверьте, что route есть в `/handlers`;
-2. проверьте, что `outbound_calls` содержит нужный handler;
-3. проверьте логи `analyzer`;
-4. проверьте, что тип receiver’а выводится (аннотация параметра/поля);
-5. проверьте, не исключён ли файл (`tests`, `generated`, размер >2 МБ).
-
-## 11. Что дальше (P3)
-
-P3 добавит:
-
-- разрешение URL/DSN/host/topic/bucket из конфигов;
-- сопоставление с внешним API-каталогом;
-- `status = resolved` и `confidence` выше;
-- единый `api_flows` с `output.api`/`output.operation`;
-- уточнение `database` до PostgreSQL/MySQL и т.п.
+1. route/консьюмер есть в `/handlers` / `consumers`;
+2. `outbound_calls` содержит нужную стартовую точку;
+3. тип receiver выводится (аннотация/поле/сигнатура);
+4. файл не исключён (`tests`, `generated`, >2 МБ);
+5. маркер присутствует в `markers.py`.

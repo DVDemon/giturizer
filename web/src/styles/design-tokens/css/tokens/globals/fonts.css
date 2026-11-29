@@ -1,0 +1,38 @@
+:root {
+    --font-family-header: 'Beeline Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --font-family-text: 'Beeline Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --font-family-code: 'Roboto Mono', monospace;
+    --font-family-system: 'Beeline Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --font-family-mono: 'Roboto Mono', monospace;
+    --font-line-height-h1: 66px;
+    --font-line-height-h2: 56px;
+    --font-line-height-h3: 44px;
+    --font-line-height-h4: 32px;
+    --font-line-height-h5: 24px;
+    --font-line-height-h6: 22px;
+    --font-line-height-subtitle1: 24px;
+    --font-line-height-subtitle2: 22px;
+    --font-line-height-subtitle3: 20px;
+    --font-line-height-body1: 24px;
+    --font-line-height-body2: 22px;
+    --font-line-height-body3: 18px;
+    --font-line-height-caption: 16px;
+    --font-line-height-overline: 16px;
+    --font-size-h1: 54px;
+    --font-size-h2: 44px;
+    --font-size-h3: 34px;
+    --font-size-h4: 26px;
+    --font-size-h5: 20px;
+    --font-size-h6: 17px;
+    --font-size-subtitle1: 19px;
+    --font-size-subtitle2: 17px;
+    --font-size-subtitle3: 15px;
+    --font-size-body1: 19px;
+    --font-size-body2: 17px;
+    --font-size-body3: 15px;
+    --font-size-caption: 13px;
+    --font-size-overline: 10px;
+    --font-weight-medium: 500;
+    --font-weight-regular: 400;
+    --font-weight-bold: 700;
+}

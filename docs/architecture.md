@@ -73,7 +73,7 @@ flowchart TB
 
 | Контейнер | Технология | Назначение |
 |-----------|------------|------------|
-| `web` | React + TypeScript (Vite), unprivileged nginx | SPA: ввод URL, список проектов/запусков, визуализация |
+| `web` | React + TS (Vite) + Emotion + axios + TanStack Query + zustand + react-router-dom, unprivileged nginx | SPA: ввод URL, список проектов/запусков, визуализация |
 | `api` | Python + FastAPI + Graphviz + Java 21 + Tree-sitter + инструменты анализа | REST API, CRUD, очередь задач в PostgreSQL, пайплайн и анализаторы in-process |
 | `postgres` | PostgreSQL 16 | Метаданные + JSON-отчёты + внутренняя C4-модель |
 

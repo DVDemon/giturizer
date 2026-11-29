@@ -9,22 +9,10 @@ from typing import Any
 from tree_sitter import Node
 from tree_sitter_language_pack import get_parser
 
-from archdiscovery.analyzer.syntax.markers import HTTP_CLIENT_MARKERS
+from archdiscovery.analyzer.syntax.markers import HTTP_CLIENT_MARKERS, LANGUAGES
 
 LANGUAGE_BY_SUFFIX = {
-    ".java": "java",
-    ".ts": "typescript",
-    ".tsx": "tsx",
-    ".py": "python",
-    ".cpp": "cpp",
-    ".cc": "cpp",
-    ".cxx": "cpp",
-    ".hpp": "cpp",
-    ".hh": "cpp",
-    ".h": "cpp",
-    ".c": "c",
-    ".go": "go",
-    ".cs": "csharp",
+    suffix: language for language, suffixes in LANGUAGES.items() for suffix in suffixes
 }
 IMPORT_TYPES = {
     "import_declaration",
@@ -200,7 +188,7 @@ def _infer_types(text: str) -> dict[str, str]:
         if base not in {"public", "private", "protected", "final", "static"}:
             types.setdefault(name, base)
     for type_name, name in CPP_TYPE_RE.findall(text):
-        types.setdefault(name, type_name.split("::")[-1])
+        types.setdefault(name, type_name)
     return types
 
 
@@ -326,4 +314,5 @@ def analyze_file(path: Path, repo: Path) -> dict[str, Any]:
         "annotations": annotations,
         "methods": methods,
         "calls": calls,
+        "class_types": class_types,
     }
