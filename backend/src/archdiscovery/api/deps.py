@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from archdiscovery.config import settings
 from archdiscovery.crypto import TokenCipher
 from archdiscovery.db.session import get_session
-from archdiscovery.queue.celery_app import celery_app
+from archdiscovery.queue.memory import enqueue_run
 from archdiscovery.services.projects import ProjectService
 from archdiscovery.services.runs import RunService
 
@@ -24,7 +24,7 @@ def get_project_service(
 
 
 def publish_run_task(run_id: uuid.UUID) -> None:
-    celery_app.send_task("pipeline.execute_run", args=[str(run_id)], queue="pipeline")
+    enqueue_run(run_id)
 
 
 def get_publisher() -> Callable[[uuid.UUID], None]:

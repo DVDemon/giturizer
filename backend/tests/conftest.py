@@ -68,7 +68,7 @@ ARCHGUARD_STUB = {
 
 @pytest.fixture(autouse=True)
 def stub_archguard_dispatch(monkeypatch):
-    """Не ходим в Celery/ArchGuard из юнит-тестов пайплайна."""
+    """Не запускаем ArchGuard в юнит-тестах пайплайна."""
     monkeypatch.setattr(
         "archdiscovery.services.pipeline.dispatch_archguard_analyzer",
         lambda *args, **kwargs: ARCHGUARD_STUB,
@@ -103,7 +103,7 @@ SYNTAX_STUB = {
 
 @pytest.fixture(autouse=True)
 def stub_syntax_dispatch(monkeypatch):
-    """Не ходим в Celery/Tree-sitter из юнит-тестов пайплайна."""
+    """Не запускаем Tree-sitter в юнит-тестах пайплайна."""
     monkeypatch.setattr(
         "archdiscovery.services.pipeline.dispatch_syntax_analyzer",
         lambda *args, **kwargs: SYNTAX_STUB,

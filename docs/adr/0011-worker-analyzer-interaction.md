@@ -1,7 +1,9 @@
 # ADR-0011: Взаимодействие worker ↔ analyzer — очередь + общий volume
 
-- **Статус:** Принято (заменяет решение «`/var/run/docker.sock`»)
+- **Статус:** Заменено ADR-0028 (нет worker/analyzer)
 - **Дата:** 2026-11-24
+
+> Заменено [ADR-0028](0028-three-services-memory-queue.md).
 
 ## Контекст
 

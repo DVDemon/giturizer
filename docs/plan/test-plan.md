@@ -12,7 +12,7 @@
         ├─────────────┤
         │ Contract    │  схемы API / JSON-отчёт
         ├─────────────┤
-        │ Integration │  Postgres/Redis (testcontainers), очередь
+        │ Integration │  Postgres (testcontainers), in-memory очередь
         ├─────────────┤
         │ Component   │  пайплайн-шаги на фикстурных репо
         ├─────────────┤
@@ -32,7 +32,7 @@
 | Слой | Инструменты |
 |------|-------------|
 | Бэкенд | `pytest`, `pytest-asyncio`, `pytest-cov`, `httpx.AsyncClient`/`TestClient`, `respx`, `freezegun`, `hypothesis` (для парсеров) |
-| Интеграция | `testcontainers-python` (postgres, redis), `celery` eager mode, `fakeredis` |
+| Интеграция | `testcontainers-python` (postgres), in-memory `ThreadPoolExecutor` |
 | Контракты | `jsonschema` (JSON-отчёт), `schemathesis` (опц.) |
 | Анализаторы | `pytest`-обёртки + реальные образы (маркер `@pytest.mark.docker`) |
 | Веб | `vitest`, `@testing-library/react`, `msw`, `Playwright` |
@@ -67,11 +67,11 @@ tests/fixtures/repos/<name>/   →   запуск шага   →   ожидае�
 ### 3.3 Integration
 
 - Миграции + CRUD через `testcontainers` (PostgreSQL).
-- Celery: постановка задачи + смена статусов (eager/`fakeredis`).
+- In-memory очередь: постановка `run_analysis` в `ThreadPoolExecutor` + смена статусов.
 - `respx` — мок GitHub/GitLab HTTP; локальный git-репозиторий как фикстура.
 - PostgreSQL: JSON-отчёт/C4-снапшоты, консистентность данных,
   идемпотентность повторной записи, согласованность с PostgreSQL после сбоя.
-- Контейнер `analyzer` (маркер `@pytest.mark.docker`): задача из очереди `analyzers` → инструмент
+- Анализаторы вызываются in-process (mock/фейки инструментов); задача — инструмент
   отрабатывает фикстуру в общем volume → JSON-артефакт появляется на месте.
 
 ### 3.4 Contract
@@ -102,7 +102,7 @@ GitLab-источник подменяется лёгким `git-http` конт�
 - Токен GitLab не появляется в логах, БД (в открытом виде), артефактах.
 - Анализаторы запускаются non-root, сеть по возможности `none`.
 - Path traversal / zip-slip в именах из клонированного репо.
-- Изоляция shared volume: analyzer видит только `/data/repos/<run_id>`; path traversal из
+- Изоляция клона: анализ работает в `/data/repos/<run_id>`; path traversal из
   репозитория не выходит за каталог запуска.
 
 ## 4. Фикстуры и golden-репозитории
@@ -127,10 +127,10 @@ GitLab-источник подменяется лёгким `git-http` конт�
 | Модуль | Unit | Component | Integration | Contract | E2E | Perf | Security |
 |--------|:----:|:---------:|:-----------:|:--------:|:---:|:----:|:--------:|
 | projects/runs API | ✅ | — | ✅ | ✅ | ✅ | — | — |
-| queue (celery) | ✅ | — | ✅ | — | ✅ | ✅ | — |
+| queue (in-memory) | ✅ | — | ✅ | — | ✅ | ✅ | — |
 | gitlab clone | ✅ | — | ✅ | — | ✅ | — | ✅ |
 | tech_detect | ✅ | ✅ | — | — | — | — | — |
-| analyzer (queue) | — | ✅ | ✅(docker) | — | ✅ | ✅ | ✅ |
+| analyzers (in-process) | — | ✅ | ✅ | — | ✅ | ✅ | ✅ |
 | api_extractors | ✅ | ✅ | — | ✅ | ✅ | — | — |
 | deployment/* | ✅ | ✅ | — | — | ✅ | — | — |
 | merge/model | ✅ | ✅ | — | ✅ | — | — | — |
@@ -144,8 +144,8 @@ GitLab-источник подменяется лёгким `git-http` конт�
 ```text
 lint (ruff, black, mypy, eslint, tsc)
   → unit (pytest, vitest)
-  → integration (services: postgres, redis; testcontainers)
-  → build (образы api/worker/web/analyzers)
+  → integration (services: postgres; testcontainers)
+  → build (образы api/web)
   → e2e (ручной job: docker compose + scripts/smoke.sh)
   → coverage gate (--cov-fail-under=75) + артефакты
 ```

@@ -28,14 +28,14 @@
 | 1 | Бэкенд | Python + FastAPI | Принято |
 | 2 | БД | PostgreSQL (метаданные/артефакты/JSON-отчёт/C4) | Принято |
 | 3 | Веб-визуализация | Свой вьюер (Graphviz/Mermaid + API-каталог) | Принято |
-| 4 | Модель выполнения | Асинхронная очередь (Redis + Celery) | Принято |
-| 5 | Анализаторы | Долгоживущий контейнер `analyzer` + очередь задач | Принято |
+| 4 | Модель выполнения | Асинхронная очередь в памяти (ThreadPoolExecutor) | Принято |
+| 5 | Анализаторы | In-process в `api` (ArchGuard, doxygen, tree-sitter) | Принято |
 | 6 | Источники развёртывания | Dockerfile/compose, k8s, Helm, ArgoCD, GitLab CI | Принято |
 | 7 | Источники API | OpenAPI, gRPC/protobuf, GraphQL, аннотации фреймворков | Принято |
 | 8 | Аутентификация | Одиночный пользователь / внутренний | Принято |
 | 9 | Формат результата | единый JSON-отчёт (technologies/api/deployment) | Принято |
 | 10 | Хранение графа | PostgreSQL JSONB (C4-модель) | Принято |
-| 11 | Связь worker ↔ analyzer | Общая очередь + shared volume (без docker.sock) | Принято |
+| 11 | Выполнение анализа | Фоновый поток в `api` + локальный volume `/data` | Принято |
 | 12 | Доступ к GitLab/GitHub | access token (опционально) | Принято |
 | 13 | Провайдеры | GitHub (public) + GitLab, авто-ветка | Принято |
 | 14 | Анализатор | Tree-sitter (Java/TS/Python/C++ POCO) + ArchGuard + C++ (doxygen), submodules | Принято |
@@ -49,92 +49,64 @@ flowchart LR
     U[Пользователь / архитектор] --> W[ArchDiscovery]
     W --> G[GitHub / GitLab (источник кода)]
     W --> R[Реестры Docker-образов]
-    W --> D[PostgreSQL + Redis]
-    W --> A[Анализаторы: Tree-sitter, ArchGuard, doxygen, pyan, ...]
+    W --> D[PostgreSQL]
+    W --> A[In-process анализаторы: Tree-sitter, ArchGuard, doxygen, ...]
 ```
 
 - **Пользователь** — архитектор/разработчик, вводит URL проекта, просматривает результаты.
 - **GitHub / GitLab** — источник исходного кода. Публичные репозитории клонируются
   анонимно, приватные — по access token; провайдер определяется по URL.
 - **Реестры образов** — необязательно: определения образов из Dockerfile/k8s/Helm.
-- **PostgreSQL + Redis** — метаданные/артефакты/отчёт/C4 и очередь задач.
+- **PostgreSQL** — метаданные/артефакты/отчёт/C4.
 
 ## 4. Контейнеры (C4: Containers)
 
 ```mermaid
 flowchart TB
     subgraph compose[Архитектура внутри docker-compose]
-        WEB[web — SPA (React/TS)] --> API[api — FastAPI]
+        WEB[web — SPA (React/TS)] --> API[api — FastAPI + анализаторы]
         API --> PG[(postgres)]
-        API --> RD[(redis)]
-        API -->|задача| RD
-        RD --> WK[worker — Celery, очередь pipeline]
-        RD --> AN[analyzer — Celery, очередь analyzers]
-        WK --> PG
-        WK -->|clone| VOL[(volume data: repos / artifacts)]
-        AN -->|read/write| VOL
-        WK --> GIT[GitHub/GitLab clone]
+        API --> VOL[(volume data: repos / artifacts)]
+        API --> GIT[GitHub/GitLab clone]
     end
 ```
 
 | Контейнер | Технология | Назначение |
 |-----------|------------|------------|
 | `web` | React + TypeScript (Vite), unprivileged nginx | SPA: ввод URL, список проектов/запусков, визуализация |
-| `api` | Python + FastAPI + Graphviz | REST API, CRUD проектов/запусков, постановка задач, отдача результатов, C4 SVG (`fdp`) |
-| `worker` | Python + Celery | Оркестрирует пайплайн (клон, детект, merge, persist), ставит задачи анализа в очередь |
-| `analyzer` | Python + Celery + Java 21 + Tree-sitter + инструменты анализа | Долгоживущий воркер очереди `analyzers`: Tree-sitter syntax-index, ArchGuard scanner, doxygen, pyan |
+| `api` | Python + FastAPI + Graphviz + Java 21 + Tree-sitter + инструменты анализа | REST API, CRUD, in-memory очередь, пайплайн и анализаторы in-process |
 | `postgres` | PostgreSQL 16 | Метаданные + JSON-отчёты + внутренняя C4-модель |
-| `redis` | Redis 7 | Брокер очереди + кэш статусов |
 
-> Примечание: анализаторы работают в долгоживущем контейнере `analyzer` и вызываются через очередь
-> (`analyzers`). Клон репозитория и результаты передаются через общий volume `/data/repos` и
-> `/data/artifacts`; Docker-сокет не используется (см. [ADR-0005](adr/0005-analyzer-runners.md),
-> [ADR-0011](adr/0011-worker-analyzer-interaction.md)).
+> Примечание: `api` выполняет пайплайн и анализаторы **в своём процессе**; клон и артефакты
+> хранятся в локальном volume `/data`; Docker-сокет не используется (см. ADR-0028).
 
-## 5. Компоненты бэкенда (C4: Components, контур `api` + `worker` + `analyzer`)
+## 5. Компоненты бэкенда (C4: Components, контур `api`)
 
 ```mermaid
 flowchart LR
     subgraph api
         A1[ProjectController] --> A2[ProjectService]
         A2 --> A3[RunService]
-        A3 --> A4[TaskQueuePublisher]
+        A3 --> A4[MemoryQueue]
+        A4 --> P[Pipeline Orchestrator]
+        P --> W2[TechDetector] --> W3[AnalyzerDispatcher] --> W4[ApiExtractor] --> W5[DeploymentExtractor] --> W6[ModelMerger] --> W7[C4ModelBuilder] --> W8[ReportBuilder] --> W9[Persister]
         A5[ResultController] --> A6[ResultService]
     end
-    subgraph worker
-        W1[Pipeline Orchestrator]
-        W2[TechDetector]
-        W3[AnalyzerDispatcher]
-        W4[ApiExtractor]
-        W5[DeploymentExtractor]
-        W6[ModelMerger]
-        W7[C4ModelBuilder]
-        W8[ReportBuilder]
-        W9[Persister]
-    end
-    subgraph analyzer
-        N1[Analyzer Consumer] --> N2[Tool Runners]
-    end
-    A4 -->|publish| RD[(redis)]
-    RD --> W1
-    W1 --> W2 --> W3 --> W4 --> W5 --> W6 --> W7 --> W8 --> W9
-    W3 -->|задачи analyzers| RD
-    RD --> N1
+    A4 -->|thread| P
 ```
 
 ### 5.1 Пайплайн анализа (этапы)
 
 1. **Ingest** — принимает URL GitHub/GitLab + параметры (токен, ветка, include/exclude), создаёт
    `Project` и `AnalysisRun(status=queued)`.
-2. **Clone** — worker клонирует репозиторий в общий volume `/data/repos/<run_id>` (shallow, по ветке,
-   с `--recurse-submodules --shallow-submodules`; если ветка не задана — определяется
-   `git ls-remote --symref ... HEAD`, иначе `main`);
-   путь доступен контейнеру `analyzer`.
+2. **Clone** — `api` клонирует репозиторий в локальный volume `/data/repos/<run_id>` (shallow,
+   по ветке, с `--recurse-submodules --shallow-submodules`; если ветка не задана — определяется
+   `git ls-remote --symref ... HEAD`, иначе `main`).
 3. **Tech detection** — определяет языки и фреймворки по манифестам
    (`pom.xml`, `build.gradle`, `*.csproj`, `CMakeLists.txt`, `requirements.txt`/`pyproject.toml`,
    `package.json`). Формирует первичный реестр технологий.
-4. **Language analysis** — по обнаруженным языкам `worker` последовательно ставит задачи в очередь
-   `analyzers`; контейнер `analyzer` выполняет соответствующие инструменты над клоном:
+4. **Language analysis** — по обнаруженным языкам `api` последовательно вызывает анализаторы
+   in-process (функции, а не отдельные контейнеры):
    - Java / TypeScript / Python / C++ POCO → **Tree-sitter syntax-index** (endpoint → handler, call graph, outbound calls, source ranges);
    - React frontend → **Tree-sitter API index** (Api/axios/fetch, gateway prefixes,
      React Router, page → hook → API flows);
@@ -147,8 +119,7 @@ flowchart LR
    - Python → **pyan** (call graph) + **pyreverse** (UML классов/пакетов).
    - Node/TS → **dependency-cruiser** (граф модулей, правила) + **madge** (визуальный граф).
 
-   Задачи выполняются по одной; `worker` дожидается результата каждой и забирает артефакт из
-   `/data/artifacts/<run_id>`.
+   Анализаторы вызываются по одному; артефакты пишутся в `/data/artifacts/<run_id>`.
 5. **API extraction** — извлекает и нормализует API-контракты (см. §6).
 6. **Deployment extraction** — извлекает модель развёртывания (см. §7).
 7. **Merge** — сводит результаты в единую внутреннюю модель архитектуры (граф элементов и связей
@@ -286,19 +257,14 @@ artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, c
 
 ## 11. Развёртывание (docker-compose)
 
-Сервисы (см. §4): `web`, `api`, `worker`, `analyzer`, `postgres`, `redis`.
+Сервисы (см. §4): `web`, `api`, `postgres`.
 
 ```yaml
 # фрагмент docker-compose.yml (полная версия — в корне репозитория)
 services:
   postgres:  { image: postgres:16, volumes: [pgdata:/var/lib/postgresql/data] }
-  redis:     { image: redis:7-alpine }
   api:       { build: { context: ./backend,  dockerfile: Dockerfile.api },
-               ports: ["${API_PORT:-8000}:8000"] }
-  worker:    { build: { context: ./backend,  dockerfile: Dockerfile.worker },
-               volumes: [data:/data] }
-  analyzer:  { build: { context: .,          dockerfile: analyzer/Dockerfile },
-               volumes: [data:/data] }
+               ports: ["${API_PORT:-8000}:8000"], volumes: [data:/data] }
   web:       { build: ./web, ports: ["${WEB_PORT:-8080}:8080"] }
 volumes: { data: {}, pgdata: {} }
 ```
@@ -307,14 +273,14 @@ volumes: { data: {}, pgdata: {} }
 
 ## 12. Нефункциональные требования и границы
 
-- **Изоляция**: анализаторы работают в выделенном контейнере `analyzer`; сбой одного инструмента не
+- **Изоляция**: анализаторы работают in-process в `api`; сбой одного инструмента не
   валит пайплайн (ошибки уровня инструмента ловятся и помечаются, остальные этапы продолжаются).
-- **Масштаб**: количество проектов/запусков лимитируется очередью Celery; воркеры горизонтально
-  масштабируются.
+- **Масштаб**: параллелизм запусков ограничен in-memory `ThreadPoolExecutor` (`analyzer_workers`);
+  горизонтальное масштабирование — вынос очереди в отдельный сервис (v2).
 - **UI**: два таба — «Проекты» (серверная пагинация/фильтры/сортировка) и
   «Сканирование» (стадия, прогресс, счётчики, живые обновления).
 - **Безопасность**: access token (GitLab/GitHub) хранится зашифрованно (Fernet/KMS), ошибки клонирования
-  редактируются; Docker-сокет не используется; контейнеры `api`/`worker`/`analyzer`/`web` —
+  редактируются; Docker-сокет не используется; контейнеры `api`/`web` —
   `no-new-privileges` + `cap_drop: ALL`, nginx unprivileged; наружу публикуются только
   `api`/`web` (см. [ADR-0014](adr/0014-container-hardening.md)).
 - **Ретеншн**: клон удаляется после запуска по умолчанию (`KEEP_REPOS=true` — оставить);

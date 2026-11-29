@@ -5,8 +5,8 @@
 
 ## Контекст
 
-После P0 ([api-flow-poc](../plan/api-flow-poc.md)) нужно production-решение для
-определения кода, реализующего API: route + handler + источник.
+Для production нужен syntax-index, определяющий код, реализующий API:
+route + handler + источник.
 
 Doxygen хорошо работает для C++ call graph, но ограничен для Java-фреймворков,
 не подходит для TS/Python и не связывает аннотации с handler'ами.
@@ -24,8 +24,8 @@ Doxygen хорошо работает для C++ call graph, но огранич
   `GET /api/runs/{id}/handlers`.
 - Tree-sitter не строит call graph и не разрешает DI/URL; это этапы P2/P3.
 - ArchGuard остаётся семантическим анализатором; Doxygen — fallback для C++.
-- Зависимости Tree-sitter устанавливаются только в образ `analyzer` (extra `syntax`);
-  API/worker их не получают.
+- Зависимости Tree-sitter устанавливаются в образ `api` (extra `syntax`);
+  отдельного `worker`/`analyzer` нет.
 
 ## Альтернативы
 
@@ -37,7 +37,7 @@ Doxygen хорошо работает для C++ call graph, но огранич
 
 - (+) Единый AST-слой для Java/TS/Python, точные `file:line`.
 - (+) Artifact пригоден для P2 call graph.
-- (+) API/worker не утяжеляются.
+- (+) Зависимости локализованы extra `syntax`.
 - (−) Нужны отдельные route-правила на фреймворк.
 - (−) DI/URL/конфиги остаются нерешёнными до P2/P3.
 - (−) Грамматики нужно версионировать и тестировать.

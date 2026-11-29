@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import re
 import tomllib
@@ -18,8 +19,39 @@ IGNORED_DIRS = {
     ".venv",
     "venv",
     "__pycache__",
-    "poc",
 }
+
+TEST_DIRS = {
+    "tests",
+    "test",
+    "__tests__",
+    "testdata",
+    "fixtures",
+    "mocks",
+    "__mocks__",
+}
+
+TEST_FILE_PATTERNS = (
+    "test_*.py",
+    "*_test.py",
+    "*.test.ts",
+    "*.test.tsx",
+    "*.test.js",
+    "*.test.jsx",
+    "*.spec.ts",
+    "*.spec.tsx",
+    "*.spec.js",
+    "*.spec.jsx",
+    "*Test.java",
+    "*Tests.java",
+    "*IT.java",
+    "*Test.cs",
+    "*Tests.cs",
+    "*_test.go",
+    "*.stories.*",
+    "*.mock.*",
+    "*.fixture.*",
+)
 
 CPP_EXTENSIONS = {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h"}
 PY_EXTENSIONS = {".py"}
@@ -111,11 +143,22 @@ def _dedupe(technologies: list[Technology]) -> list[Technology]:
     return list(by_name.values())
 
 
+def _is_test_path(relative: Path) -> bool:
+    """Тестовый код по каталогу или имени файла (не production)."""
+    if any(part in TEST_DIRS for part in relative.parts):
+        return True
+    name = relative.name.lower()
+    return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in TEST_FILE_PATTERNS)
+
+
 def _iter_files(root: Path):
     for path in root.rglob("*"):
         if not path.is_file():
             continue
-        if any(part in IGNORED_DIRS for part in path.relative_to(root).parts):
+        relative = path.relative_to(root)
+        if any(part in IGNORED_DIRS for part in relative.parts):
+            continue
+        if _is_test_path(relative):
             continue
         yield path
 

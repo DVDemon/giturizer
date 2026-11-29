@@ -1,10 +1,12 @@
-from archdiscovery.analyzer.celery_app import celery_app as analyzer_app
-from archdiscovery.queue.celery_app import celery_app as pipeline_app
+from concurrent.futures import ThreadPoolExecutor
+
+from archdiscovery.queue.memory import enqueue_run, get_executor, shutdown
+from archdiscovery.queue.tasks import run_analysis
 
 
-def test_pipeline_queue() -> None:
-    assert pipeline_app.conf.task_default_queue == "pipeline"
-
-
-def test_analyzer_queue() -> None:
-    assert analyzer_app.conf.task_default_queue == "analyzers"
+def test_memory_queue_uses_thread_pool() -> None:
+    executor = get_executor()
+    assert isinstance(executor, ThreadPoolExecutor)
+    assert callable(run_analysis)
+    assert callable(enqueue_run)
+    shutdown(wait=True)

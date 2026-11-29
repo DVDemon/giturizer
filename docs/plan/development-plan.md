@@ -18,10 +18,10 @@ giturizr/
 ├── Makefile
 ├── .env.example
 ├── docs/                        # architecture.md, adr/, plan/
-├── backend/                     # api + worker (общий код)
+├── backend/                     # api (анализ in-process)
 │   ├── pyproject.toml
 │   ├── Dockerfile.api
-│   ├── Dockerfile.worker
+│   ├── Dockerfile.api
 │   ├── alembic/
 │   └── src/archdiscovery/
 │       ├── config.py
@@ -32,20 +32,20 @@ giturizr/
 │       │   ├── main.py
 │       │   └── routes/{projects,runs,results,artifacts}.py
 │       ├── services/            # business logic: projects, runs, results
-│       ├── queue/               # celery app, publisher
+│       ├── queue/               # in-memory queue, publisher
 │       ├── gitlab/              # clone client
 │       └── pipeline/
 │           ├── orchestrator.py
 │           ├── clone.py
 │           ├── tech_detect.py
-│           ├── analyzers/{base,archguard,cpp,python,node}.py
+│           ├── analyzers/{archguard,cpp,syntax,frontend}.py
 │           ├── api_extractors/{openapi,annotations,grpc,graphql}.py
 │           ├── deployment/{dockerfile,compose,k8s,helm,argocd,gitlabci}.py
 │           ├── model/           # внутренняя архитектурная модель + graph
 │           ├── merge.py
 │           ├── report.py
 │           └── persist.py
-├── analyzer/                    # один долгоживущий образ со всеми инструментами
+# (анализаторы включены в образ api)
 │   └── Dockerfile
 └── web/                         # React + TS (Vite)
     ├── Dockerfile
@@ -70,9 +70,9 @@ giturizr/
 
 | ID | Задача | Результат |
 |----|--------|-----------|
-| P0.1 | Каркас репозитория: `backend/`, `analyzers/`, `web/`, `docs/`, `Makefile` | Структура каталогов |
-| P0.2 | `backend/pyproject.toml`: ruff, black, mypy, pytest(+cov), celery, sqlalchemy, alembic | Конфиг линтера/тестов |
-| P0.3 | `docker-compose.yml`: `postgres`, `redis`, общий volume `data`, стабы `api`/`worker`/`analyzer`/`web` | `docker compose up` поднимается |
+| P0.1 | Каркас репозитория: `backend/`, `web/`, `docs/`, `Makefile` | Структура каталогов |
+| P0.2 | `backend/pyproject.toml`: ruff, black, mypy, pytest(+cov), sqlalchemy, alembic | Конфиг линтера/тестов |
+| P0.3 | `docker-compose.yml`: `postgres`, `api`, `web`; volume `data` | `docker compose up` поднимается |
 | P0.4 | CI (`.gitlab-ci.yml`): lint → test | Зелёный пайплайн |
 | P0.5 | Alembic init + первая пустая миграция | Готовность к моделям |
 
@@ -85,7 +85,7 @@ giturizr/
 | P1.1 | ORM-модели + миграции: `projects`, `analysis_runs` (см. §8 архитектуры) | Схема БД |
 | P1.2 | `POST/GET/DELETE /api/projects` | CRUD проектов |
 | P1.3 | `POST /api/projects/{id}/runs`, `GET /api/runs/{id}` | Запуск + статус |
-| P1.4 | Celery: app, `publish_run`, stub-задача (меняет status queued→done) | Очередь работает |
+| P1.4 | In-memory очередь: `enqueue_run` → `run_analysis` (status queued→done) | Очередь работает |
 | P1.5 | Конфиг (pydantic-settings), структурное логирование, обработка ошибок | Базовая набо́рка |
 
 **DoD P1**: создать проект → запустить анализ → stub завершается → статус отдаётся. М1.
@@ -96,12 +96,12 @@ giturizr/
 |----|--------|-----------|
 | P2.1 | `vcs.clone`: GitHub/GitLab, submodules (`--recurse-submodules --shallow-submodules`), авто-ветка, shallow, cleanup | Клон репозитория |
 | P2.2 | `tech_detect` по манифестам (pom/gradle/csproj/CMake/requirements/pyproject/package.json) | Реестр стеков |
-| P2.3 | Образ `analyzer` (все инструменты) + Celery-воркер очереди `analyzers`: приём задачи, запуск CLI над клоном, запись JSON, timeout, изоляция ошибок | Контейнер анализатора |
+| P2.3 | Анализаторы в образе `api`: запуск CLI/библиотек над клоном, запись JSON, timeout, изоляция ошибок | Анализаторы in-process |
 | P2.4 | Node-адаптер (dependency-cruiser) | Граф модулей |
 | P2.5 | Python-адаптер (pyan + pyreverse) | Call/class графы |
 | P2.6 | C++ адаптер (doxygen + cpp-dependencies) | Include/call графы |
 | P2.7 | ArchGuard scanner (Java/Kotlin/C#/TS/Python/Golang): предзагруженные анализаторы, Java apicalls/datamap, ошибки языков изолированы | Сервисы/API/DB-карта |
-| P2.8 | `orchestrator`: связывание этапов, последовательная постановка задач в очередь `analyzers`, персист результатов, статусы | Пайплайн целиком |
+| P2.8 | `orchestrator`: связывание этапов, последовательный вызов анализаторов, персист результатов, статусы | Пайплайн целиком |
 | P2.9 | Общий volume: клон в `/data/repos/<run_id>`, права, очистка по TTL/ретеншну | Shared storage |
 | P2.10 | Провайдер репозитория (GitHub/GitLab) и авто-ветка (ADR-0015) | Поддержка GitHub |
 
@@ -196,7 +196,7 @@ giturizr/
 | ArchGuard меняет формат вывода | средняя | высокое | пиннинг версии, адаптер + golden-тесты |
 | Helm-шаблоны сложно рендерить | высокая | среднее | подмножество (`helm template` в контейнере) |
 | C++ даёт мало сервисной информации | высокая | среднее | честно помечать как «include/call-граф» |
-| `analyzer` — единая точка отказа / «шумный сосед» | средняя | среднее | рестарт воркера, Celery retry, лимиты CPU/RAM, изоляция по каталогу `<run_id>` |
+| `api`-процесс — «шумный сосед» (анализ+HTTP) | средняя | среднее | ограничение `analyzer_workers`, лимиты CPU/RAM, изоляция по каталогу `<run_id>` |
 | Рост общего volume `data` (клоны/артефакты) | средняя | среднее | TTL/ретеншн, очистка после run, лимит размера |
 | Двойная запись Postgres/Neo4j | устранён | — | Neo4j удалён, один источник — PostgreSQL (ADR-0022) |
 | Долгие анализы больших репо | средняя | среднее | таймауты, лимиты, прогресс-статусы |

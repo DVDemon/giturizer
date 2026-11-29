@@ -1,24 +1,25 @@
-import json
+"""Прямой запуск анализаторов in-process (без Celery/Redis)."""
+
 from pathlib import Path
 
-from archdiscovery.config import settings
-from archdiscovery.queue.celery_app import celery_app
+from archdiscovery.analyzer.archguard import analyze_archguard
+from archdiscovery.analyzer.cpp import analyze_cpp
+from archdiscovery.analyzer.frontend.analyze import analyze_frontend
+from archdiscovery.analyzer.syntax.analyze import analyze_syntax
 
 
-def dispatch_cpp_analyzer(repo_path: Path, artifacts_dir: Path, timeout: int | None = None) -> dict:
-    """Ставит задачу анализа C++ в очередь analyzers и ждёт результат."""
+def dispatch_cpp_analyzer(
+    repo_path: Path,
+    artifacts_dir: Path,
+    timeout: int | None = None,
+) -> dict:
+    """C++-анализатор: doxygen + include-граф; пишет JSON."""
+    del timeout  # doxygen уже имеет собственный timeout
     output = artifacts_dir / "cpp.json"
-    async_result = celery_app.send_task(
-        "analyzer.cpp",
-        args=[str(repo_path), str(output)],
-        queue="analyzers",
-    )
-    # Пайплайн намеренно ждёт анализатор последовательно; Celery по умолчанию
-    # запрещает блокирующий get() внутри задачи — снимаем этот запрет явно.
-    async_result.get(timeout=timeout or settings.analyzer_timeout, disable_sync_subtasks=False)
+    result = analyze_cpp(repo_path, output)
     if not output.exists():
         raise RuntimeError("C++ analyzer produced no output")
-    return json.loads(output.read_text(encoding="utf-8"))
+    return result
 
 
 def dispatch_archguard_analyzer(
@@ -27,17 +28,14 @@ def dispatch_archguard_analyzer(
     languages: list[str],
     timeout: int | None = None,
 ) -> dict:
-    """Ставит задачу ArchGuard (по языкам) в очередь analyzers и ждёт результат."""
+    """ArchGuard scanner по языкам; пишет сводный JSON."""
     output = artifacts_dir / "archguard.json"
-    async_result = celery_app.send_task(
-        "analyzer.archguard",
-        args=[str(repo_path), str(output), list(languages)],
-        queue="analyzers",
-    )
-    async_result.get(timeout=timeout or settings.analyzer_timeout, disable_sync_subtasks=False)
+    from archdiscovery.config import settings
+
+    result = analyze_archguard(repo_path, output, languages, timeout or settings.analyzer_timeout)
     if not output.exists():
         raise RuntimeError("ArchGuard analyzer produced no output")
-    return json.loads(output.read_text(encoding="utf-8"))
+    return result
 
 
 def dispatch_syntax_analyzer(
@@ -47,17 +45,41 @@ def dispatch_syntax_analyzer(
     timeout: int | None = None,
     run_id: str | None = None,
 ) -> dict:
-    """Ставит Tree-sitter syntax-index в очередь analyzers и ждёт результат."""
+    """Tree-sitter syntax-index + прогресс по файлам."""
+    del timeout
     output = artifacts_dir / "syntax.json"
-    async_result = celery_app.send_task(
-        "analyzer.syntax",
-        args=[str(repo_path), str(output), list(languages), run_id],
-        queue="analyzers",
-    )
-    async_result.get(timeout=timeout or settings.analyzer_timeout, disable_sync_subtasks=False)
+
+    def report(current: int, total: int, message: str) -> None:
+        if not run_id:
+            return
+        import uuid as _uuid
+
+        from archdiscovery.db.models import AnalysisRun
+        from archdiscovery.db.session import SessionLocal
+
+        try:
+            with SessionLocal() as session:
+                run = session.get(AnalysisRun, _uuid.UUID(run_id))
+                if run is None:
+                    return
+                percent = 30
+                if total > 0:
+                    percent = 30 + min(15, int(15 * current / total))
+                run.progress = percent
+                run.progress_detail = {
+                    "message": message,
+                    "current": current,
+                    "total": total,
+                    "unit": "files",
+                }
+                session.commit()
+        except Exception:  # noqa: BLE001 - прогресс не должен валить анализ
+            return
+
+    result = analyze_syntax(repo_path, output, languages, progress=report)
     if not output.exists():
         raise RuntimeError("syntax analyzer produced no output")
-    return json.loads(output.read_text(encoding="utf-8"))
+    return result
 
 
 def dispatch_frontend_analyzer(
@@ -66,14 +88,11 @@ def dispatch_frontend_analyzer(
     timeout: int | None = None,
     run_id: str | None = None,
 ) -> dict:
-    """Ставит React frontend API index в очередь analyzers и ждёт результат."""
+    """React frontend API index."""
+    del timeout
+    del run_id
     output = artifacts_dir / "frontend.json"
-    async_result = celery_app.send_task(
-        "analyzer.frontend",
-        args=[str(repo_path), str(output), run_id],
-        queue="analyzers",
-    )
-    async_result.get(timeout=timeout or settings.analyzer_timeout, disable_sync_subtasks=False)
+    result = analyze_frontend(repo_path, output)
     if not output.exists():
         raise RuntimeError("frontend analyzer produced no output")
-    return json.loads(output.read_text(encoding="utf-8"))
+    return result

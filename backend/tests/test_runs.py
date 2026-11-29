@@ -86,3 +86,38 @@ def test_run_for_missing_project_returns_404(client: TestClient) -> None:
 
 def test_get_missing_run_returns_404(client: TestClient) -> None:
     assert client.get(f"/api/runs/{uuid.uuid4()}").status_code == 404
+
+
+def test_results_by_url(client: TestClient, session: Session) -> None:
+    from archdiscovery.db.models import AnalysisRun, Project
+
+    project = Project(
+        name="demo",
+        repo_url="https://github.com/acme/demo.git",
+        provider="github",
+    )
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    run = AnalysisRun(project_id=project.id)
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+
+    response = client.post(
+        "/api/runs/by-url",
+        json={"url": "https://github.com/acme/demo/"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["project"]["repo_url"] == "https://github.com/acme/demo.git"
+    assert body["run"]["id"] == str(run.id)
+    assert set(body["report"]) == {"technologies", "api", "deployment", "api_flows"}
+
+
+def test_results_by_url_not_found(client: TestClient) -> None:
+    response = client.post(
+        "/api/runs/by-url",
+        json={"url": "https://github.com/acme/missing"},
+    )
+    assert response.status_code == 404

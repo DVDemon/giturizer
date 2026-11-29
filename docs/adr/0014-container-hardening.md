@@ -11,11 +11,11 @@
 
 ## Решение
 
-- Для `api`, `worker`, `analyzer`, `web`: `security_opt: no-new-privileges:true` и `cap_drop: ALL`.
+- Для `api` и `web`: `security_opt: no-new-privileges:true` и `cap_drop: ALL`.
 - `web` использует unprivileged-образ nginx (`nginxinc/nginx-unprivileged`), слушает 8080;
   root и `CAP_NET_BIND_SERVICE` не требуются.
-- Наружу публикуются только `api`, `web`, `neo4j`; PostgreSQL и Redis — только внутри compose-сети.
-- Docker-сокет не монтируется; анализаторы работают внутри выделенного контейнера `analyzer`.
+- Наружу публикуются только `api` и `web`; PostgreSQL — только внутри compose-сети.
+- Docker-сокет не монтируется; анализаторы работают in-process в `api`.
 - GitLab-токены шифруются, ошибки клонирования редактируются.
 
 ## Альтернативы

@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from archdiscovery.db.models import (
@@ -43,4 +43,49 @@ def get_run_results(session: Session, run_id) -> dict:
             {"kind": artifact.kind, "path": artifact.path, "content": artifact.content}
             for artifact in artifacts
         ],
+    }
+
+
+def _url_variants(url: str) -> list[str]:
+    value = url.strip().rstrip("/")
+    variants = {value.lower()}
+    if value.lower().endswith(".git"):
+        variants.add(value[:-4].lower())
+    else:
+        variants.add(f"{value}.git".lower())
+    return list(variants)
+
+
+def resolve_results_by_url(session: Session, url: str) -> dict:
+    """Проект по URL + последний запуск + единый JSON-отчёт."""
+    from archdiscovery.services.report import get_run_report
+
+    variants = _url_variants(url)
+    project = session.scalars(
+        select(Project)
+        .where(func.lower(func.rtrim(Project.repo_url, "/")).in_(variants))
+        .order_by(Project.created_at)
+    ).first()
+    if project is None:
+        raise NotFoundError(f"project with url {url} not found")
+
+    run = session.scalars(
+        select(AnalysisRun)
+        .where(AnalysisRun.project_id == project.id)
+        .order_by(AnalysisRun.created_at.desc())
+        .limit(1)
+    ).first()
+    if run is None:
+        raise NotFoundError(f"project {project.id} has no runs")
+
+    report = get_run_report(session, run.id)
+    return {
+        "project": project,
+        "run": run,
+        "report": {
+            "technologies": report.get("technologies", []),
+            "api": report.get("api", []),
+            "deployment": report.get("deployment", []),
+            "api_flows": report.get("api_flows", []),
+        },
     }

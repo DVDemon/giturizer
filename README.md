@@ -96,6 +96,7 @@ make smoke
 | DELETE | `/api/projects/{id}` | удалить проект (каскадно удаляет запуски) |
 | POST | `/api/projects/{id}/runs` | запустить анализ (`202`, `status=queued`) |
 | GET | `/api/runs/{id}` | статус запуска |
+| POST | `/api/runs/by-url` | последний запуск + JSON-отчёт по `{"url": ...}` |
 | GET | `/api/projects/{id}/runs` | запуски проекта |
 | GET | `/api/runs/{id}/results` | технологии, API, deployment, артефакты анализа; syntax handlers добавляются в API |
 | GET | `/api/runs/{id}/report` | единый JSON-отчёт (`technologies`, `api`, `deployment`, `api_flows`) |
@@ -122,13 +123,13 @@ make smoke
 
 ### Что делает пайплайн
 
-1. `worker` клонирует репозиторий в `/data/repos/<run_id>` (shallow, по ветке,
+1. `api` клонирует репозиторий в `/data/repos/<run_id>` (shallow, по ветке,
    с submodules через `--recurse-submodules --shallow-submodules`).
 2. Определяет технологии **и версии**: теги образов, `FROM` в Dockerfile, `package.json`,
    `requirements.txt`/`pyproject.toml`, `pom.xml` (включая parent), `*.csproj`, Gradle/Maven
    (включая wrapper), `go.mod`, CMake (`find_package`, минимальная версия, C++ standard),
    `.nvmrc`/`.python-version`/`.java-version`.
-3. Ставит анализаторы в очередь `analyzers` (контейнер `analyzer`): ArchGuard по языкам
+3. Вызывает анализаторы **in-process** в `api`: ArchGuard по языкам
    (Java/Kotlin/C#/TS/Python/Golang) и C++ (doxygen + include-граф).
 4. Строит Tree-sitter syntax-index (Java/TS/Python/C++ POCO) для endpoint → handler,
    извлекает API (OpenAPI, gRPC, GraphQL, аннотации фреймворков) и модель развёртывания
@@ -165,15 +166,11 @@ make typecheck   # mypy
 
 | Сервис | Назначение |
 |--------|------------|
-| `api` | FastAPI, REST API, health-check |
-| `worker` | Celery-воркер очереди `pipeline` (оркестрация) |
-| `analyzer` | Celery-воркер очереди `analyzers` (Tree-sitter, ArchGuard, doxygen) |
-| `web` | React/TS SPA (заглушка на P0) |
+| `api` | FastAPI, REST API, in-memory очередь, пайплайн и анализаторы in-process |
+| `web` | React/TS SPA |
 | `postgres` | PostgreSQL 16 — метаданные и артефакты |
-| `redis` | Redis 7 — брокер очередей |
 
-`worker` и `analyzer` используют общий volume `data` (`/data`): клон репозитория доступен
-анализатору по тому же пути.
+`api` хранит клон и артефакты в локальном volume `data` (`/data`).
 
 ## Лицензия
 

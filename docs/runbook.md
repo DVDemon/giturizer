@@ -6,9 +6,9 @@
 |--------|---------------|------------|
 | `web` | `${WEB_PORT:-8080}` → 8080 | SPA (unprivileged nginx) |
 | `api` | `${API_PORT:-8000}` → 8000 | FastAPI |
-| `postgres`, `redis` | не публикуются | внутренняя сеть compose |
+| `postgres` | не публикуется | внутренняя сеть compose |
 
-`worker` и `analyzer` не публикуют порты; `analyzer` использует общий volume `data`.
+`api` хранит клоны и артефакты в volume `data` и сам выполняет анализаторы.
 
 ## 2. Переменные окружения
 
@@ -17,7 +17,7 @@
 | `API_PORT` / `WEB_PORT` | 8000 / 8080 | порты на хосте |
 | `POSTGRES_USER/PASSWORD/DB` | archdiscovery | PostgreSQL |
 | `DATABASE_URL` | `postgresql+psycopg://...@postgres:5432/...` | подключение к БД |
-| `REDIS_URL` | `redis://redis:6379/0` | брокер Celery |
+| `ANALYZER_WORKERS` | 2 | число фоновых потоков анализа (in-memory очередь) |
 | `DATA_DIR` | `/data` | клоны и артефакты |
 | `TOKEN_ENCRYPTION_KEY` | dev-значение | ключ шифрования токенов GitHub/GitLab |
 | `CLONE_TIMEOUT` | 1200 | таймаут `git clone` (с submodules), сек |
@@ -29,8 +29,14 @@
 ```bash
 cp .env.example .env        # при необходимости поправьте порты/пароли/ключ
 make up                     # docker compose up -d --build
-docker compose exec api alembic upgrade head   # применить миграции
-docker compose exec api alembic current        # проверить версию схемы
+```
+
+Миграции применяются **автоматически** при старте `api`
+(`docker-entrypoint.sh` → `alembic upgrade head`). Ручная проверка:
+
+```bash
+docker compose exec api alembic current
+docker compose exec api alembic upgrade head   # принудительно
 ```
 
 Обновление версии:
@@ -39,16 +45,15 @@ docker compose exec api alembic current        # проверить версию
 git pull
 docker compose build
 docker compose up -d
-docker compose exec api alembic upgrade head
 ```
 
 Остановка: `make down` (с удалением volume — `docker compose down -v`, осторожно: удаляет БД).
 
-После обновления до PostgreSQL-only удалите осиротевший контейнер/том Neo4j:
+После перехода на три сервиса удалите осиротевшие контейнеры Redis/Celery:
 
 ```bash
 docker compose up -d --remove-orphans
-docker volume rm archdiscovery_neo4jdata  # данные Neo4j были производными
+docker volume rm archdiscovery_redis  # если остался старый том Redis
 ```
 
 Если PyPI недоступен в вашей сети, сборка поддерживает альтернативный индекс:
@@ -73,14 +78,10 @@ API_URL=http://localhost:8000 GITLAB_URL=https://gitlab.com/group/repo \
 
 ```bash
 docker compose logs -f api
-docker compose logs -f worker analyzer
-docker compose exec worker celery -A archdiscovery.queue.celery_app.celery_app inspect ping
-docker compose exec analyzer celery -A archdiscovery.analyzer.celery_app.celery_app inspect ping
-docker compose exec redis redis-cli llen pipeline
-docker compose exec redis redis-cli llen analyzers
 ```
 
-Масштабирование воркеров: `docker compose up -d --scale worker=2` (учтите общий volume и нагрузку на БД).
+Очередь — in-memory внутри `api` (`ThreadPoolExecutor`). Параллелизм задаётся
+`ANALYZER_WORKERS`; отдельного брокера нет.
 
 ## 6. Данные и ретеншн
 
@@ -116,9 +117,9 @@ docker run --rm -v archdiscovery_data:/data -v "$PWD":/backup alpine \
   нечитаемыми — пересоздайте проекты.
 - Ошибки `git clone` **редактируются**: токен заменяется на `***`.
 - Токен не возвращается API (`ProjectRead` не содержит поля token).
-- Контейнеры `api`, `worker`, `analyzer`, `web`: `no-new-privileges`, `cap_drop: ALL`;
+- Контейнеры `api` и `web`: `no-new-privileges`, `cap_drop: ALL`;
   nginx — unprivileged-образ (порт 8080, без root).
-- Docker-сокет не монтируется; анализаторы запускаются внутри выделенного контейнера.
+- Docker-сокет не монтируется; анализаторы выполняются in-process в `api`.
 - Наружу публикуются только `api`, `web`. Для внешнего доступа ставьте reverse proxy с TLS
   и ограничением по сети/VPN.
 
@@ -128,18 +129,18 @@ docker run --rm -v archdiscovery_data:/data -v "$PWD":/backup alpine \
 |---------|----------------|
 | `clone` 401/403 | токен жив и имеет доступ (`read_repository`/`Contents: read`); для публичных GitHub/GitLab токен не нужен |
 | `Remote branch ... not found` | ветка не указана/неверна — оставьте пустой (авто) или укажите реальную |
-| `status=failed` + ошибка | `GET /api/runs/{id}` → `error`; логи `worker` |
-| C++-анализатор упал | артефакт `pipeline_warnings` в `/results`; логи `analyzer`; doxygen в образе |
+| `status=failed` + ошибка | `GET /api/runs/{id}` → `error`; логи `api` |
+| C++-анализатор упал | артефакт `pipeline_warnings` в `/results`; логи `api`; doxygen в образе |
 | ArchGuard по языку упал | блок `errors` в артефакте `archguard`; Java/Python продолжают работать (TS-парсер 2.3.0 падает на части синтаксиса) |
 | Submodules не склонированы | `git clone --recurse-submodules` требует доступ к URL подмодулей; проверьте `.gitmodules` и токен |
 | C4 `503 graphviz unavailable` | пересоберите `api` (`graphviz`/`fdp` в образе), проверьте `docker compose exec api fdp -V` |
 | C4 пустая/мелкая | откройте `GET /api/runs/{id}/c4.svg`, используйте масштаб 150–200%; Mermaid — как fallback |
-| JSON-отчёт пустой/404 | проверьте `GET /api/runs/{id}/report`; для старых запусков отчёт собирается лениво, для новых — на этапе analysis; логи `worker` |
-| `/handlers` пустой | artifact `syntax` в `/results`; проверьте языки (Java/TS/Python), логи `analyzer`, наличие Tree-sitter в образе (`pip show tree-sitter-language-pack`) |
+| JSON-отчёт пустой/404 | проверьте `GET /api/runs/{id}/report`; для старых запусков отчёт собирается лениво, для новых — на этапе analysis; логи `api` |
+| `/handlers` пустой | artifact `syntax` в `/results`; проверьте языки (Java/TS/Python), логи `api`, наличие Tree-sitter в образе (`pip show tree-sitter-language-pack`) |
 | `/outbound-calls` пустой | P2 ищет HTTP и внешние БД/кэш/очереди по callee/imports; проверьте `outbound_calls` в artifact и лимиты глубины |
 | 502 от `web` на `/api/*` | nginx не должен кешировать IP `api`; проверьте `resolver 127.0.0.11` и переменную `$api_upstream` в `web/nginx.conf`, пересоберите `web` |
 | Порт занят | измените `API_PORT`/`WEB_PORT` в `.env` |
-| Очередь растёт | масштабируйте `worker`/`analyzer`, проверьте Redis |
+| Очередь растёт | увеличьте `ANALYZER_WORKERS` (in-memory); помните про CPU/GIL |
 | Мало места | очистка артефактов (см. §6), `docker system prune` |
 
 ## 10. Удаление проекта

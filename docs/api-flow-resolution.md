@@ -6,7 +6,6 @@
 Связанные документы:
 
 - [План API-flow](plan/api-flow-analysis.md)
-- [P0 PoC](plan/api-flow-poc.md)
 - [ADR-0023: Tree-sitter syntax-index](adr/0023-tree-sitter-syntax.md)
 - [ADR-0024: call graph handler → outbound](adr/0024-outbound-callgraph.md)
 - [ADR-0025: не-HTTP внешние вызовы](adr/0025-external-services-flow.md)

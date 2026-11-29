@@ -20,6 +20,7 @@ from archdiscovery.api.routes import (
 )
 from archdiscovery.config import settings
 from archdiscovery.logging import configure_logging
+from archdiscovery.queue.memory import shutdown
 from archdiscovery.services.errors import DispatchError, NotFoundError
 
 configure_logging()
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info("ArchDiscovery API started (version=%s)", __version__)
     yield
+    shutdown(wait=True)
     logger.info("ArchDiscovery API stopped")
 
 

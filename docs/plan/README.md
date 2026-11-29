@@ -7,7 +7,6 @@
 | [development-plan.md](development-plan.md) | Фазовый план создания приложения, задачи, DoD, вехи, оценки, риски |
 | [test-plan.md](test-plan.md) | Стратегия тестирования, уровни, фикстуры, CI, матрица тестов |
 | [api-flow-analysis.md](api-flow-analysis.md) | План анализа API-потоков: input API → внешний API, Tree-sitter, детекция кода с API |
-| [api-flow-poc.md](api-flow-poc.md) | P0 PoC: Tree-sitter vs Doxygen, результаты и схема ApiFlowEdge |
 | [../api-flow-resolution.md](../api-flow-resolution.md) | Подробный алгоритм резолва API-flow |
 | [frontend-analysis.md](frontend-analysis.md) | План анализа React-фронтенда: API index, routes, UI flows |
 
@@ -31,7 +30,7 @@
 
 - [ADR-0012](../adr/0012-gitlab-access.md) — access token;
 - [ADR-0022](../adr/0022-postgres-only.md) — PostgreSQL-only;
-- [ADR-0011](../adr/0011-worker-analyzer-interaction.md) — очередь + общий volume (без docker.sock);
+- [ADR-0011](../adr/0011-worker-analyzer-interaction.md) — заменено ADR-0028 (in-process);
 - [ADR-0021](../adr/0021-json-report.md) — единый JSON-отчёт.
 - [ADR-0009](../adr/0009-structurizr-output.md) — прежний Structurizr-вывод (заменён).
 
