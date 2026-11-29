@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from archdiscovery.db.models import AnalysisRun, Project, RunStatus
@@ -60,3 +60,27 @@ class RunService:
             .limit(limit)
         )
         return list(self._session.scalars(stmt))
+
+    def list_tasks(
+        self,
+        *,
+        status: RunStatus | None = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> tuple[int, list[tuple[AnalysisRun, Project]]]:
+        filters = []
+        if status is not None:
+            filters.append(AnalysisRun.status == status)
+
+        count_subq = select(AnalysisRun.id).where(*filters).subquery()
+        total = self._session.scalar(select(func.count()).select_from(count_subq)) or 0
+        stmt = (
+            select(AnalysisRun, Project)
+            .join(Project, Project.id == AnalysisRun.project_id)
+            .where(*filters)
+            .order_by(AnalysisRun.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        rows = self._session.execute(stmt).all()
+        return total, [(run, project) for run, project in rows]

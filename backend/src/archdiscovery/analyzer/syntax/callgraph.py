@@ -2,61 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict, deque
 from typing import Any
 
-HTTP_CALL_MARKERS = (
-    "axios",
-    "httpx",
-    "requests",
-    "aiohttp",
-    "resttemplate",
-    "webclient",
-    "okhttp",
-    "httpclient",
-    "httpservice",
-    "superagent",
+from archdiscovery.analyzer.syntax.markers import (
+    CACHE_RECEIVER_RE,
+    EXTERNAL_PATTERNS,
+    GENERIC_EXTERNAL_METHODS,
+    HTTP_CLIENT_MARKERS,
 )
 
-EXTERNAL_PATTERNS = (
-    ("redis", re.compile(r"(?i)(redis|jedis|lettuce|redisson|ioredis)")),
-    (
-        "postgresql",
-        re.compile(r"(?i)(postgres|psycopg|asyncpg|jdbc|jdbctemplate|r2dbc)"),
-    ),
-    ("s3", re.compile(r"(?i)(\bs3\b|boto3|aws-sdk/client-s3|minio)")),
-    ("rabbitmq", re.compile(r"(?i)(rabbit|pika|amqp|rabbittemplate)")),
-    ("kafka", re.compile(r"(?i)(kafka|kafkatemplate|confluent|kafkajs)")),
-    ("neo4j", re.compile(r"(?i)(neo4j|org\.neo4j|cypher)")),
-    ("mongodb", re.compile(r"(?i)(mongo|mongotemplate)")),
-    ("elasticsearch", re.compile(r"(?i)(elasticsearch|opensearch)")),
-    ("database", re.compile(r"(?i)(sqlalchemy|datasource|repository)")),
-)
-
-GENERIC_EXTERNAL_METHODS = {
-    "execute": {"postgresql", "database"},
-    "query": {"postgresql", "database"},
-    "queryForObject": {"postgresql", "database"},
-    "commit": {"postgresql", "database"},
-    "add": {"postgresql", "database"},
-    "refresh": {"postgresql", "database"},
-    "flush": {"postgresql", "database"},
-    "fetchone": {"postgresql", "database"},
-    "fetchall": {"postgresql", "database"},
-    "send": {"kafka"},
-    "send_message": {"kafka"},
-    "publish": {"rabbitmq", "kafka"},
-    "basic_publish": {"rabbitmq"},
-    "consume": {"kafka", "rabbitmq"},
-    "get": {"redis"},
-    "set": {"redis"},
-    "hget": {"redis"},
-    "hset": {"redis"},
-    "put_object": {"s3"},
-    "get_object": {"s3"},
-    "run": {"neo4j"},
-}
 MAX_DEPTH = 6
 
 
@@ -73,11 +28,7 @@ def _http_like(call: dict[str, Any]) -> bool:
     callee = call["callee"].lower()
     if call.get("http_client_like"):
         return True
-    if re.search(r"(?i)(?:^|\.)fetch(?:\s*\(|$)", callee):
-        return True
-    if re.search(r"(?i)(?:^|\.)got(?:\s*\(|$)", callee):
-        return True
-    return any(marker in callee for marker in HTTP_CALL_MARKERS)
+    return any(marker in callee for marker in HTTP_CLIENT_MARKERS)
 
 
 def _client_classes(files: list[dict[str, Any]]) -> set[str]:
@@ -142,9 +93,14 @@ def _external_kind(
         if pattern.search(haystack):
             return kind
     method = _last(callee)
+    receiver = _receiver(callee)
     imports = " ".join(source_file.get("imports", []))
     allowed = GENERIC_EXTERNAL_METHODS.get(method)
     if allowed:
+        # Для cache-методов (get/set/hget/...) требуем redis/memcached-приёмник:
+        # jsonNode.get("field") — это Jackson, а не Redis.
+        if {"redis", "memcached"} & allowed and not CACHE_RECEIVER_RE.search(receiver):
+            allowed = allowed - {"redis", "memcached"}
         for kind, pattern in EXTERNAL_PATTERNS:
             if kind in allowed and pattern.search(imports):
                 return kind
@@ -152,8 +108,27 @@ def _external_kind(
 
 
 def build_outbound_calls(
-    files: list[dict[str, Any]], handlers: list[dict[str, Any]]
+    files: list[dict[str, Any]],
+    handlers: list[dict[str, Any]],
+    consumers: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = [
+        {
+            "operation": f"{handler['method']} {handler['path']}",
+            "source": "http",
+            "handler": handler["handler"],
+        }
+        for handler in handlers
+    ]
+    for consumer in consumers or []:
+        entries.append(
+            {
+                "operation": consumer["operation"],
+                "source": consumer["kind"],
+                "handler": consumer["handler"],
+            }
+        )
+
     methods = [method for item in files for method in item["methods"]]
     by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for method in methods:
@@ -169,10 +144,10 @@ def build_outbound_calls(
     files_by_path = {item["file"]: item for item in files}
     outbound: list[dict[str, Any]] = []
 
-    for handler in handlers:
-        handler_symbol = handler["handler"]["symbol"]
-        handler_class = handler["handler"].get("class")
-        handler_file = handler["handler"]["file"]
+    for entry in entries:
+        handler_symbol = entry["handler"]["symbol"]
+        handler_class = entry["handler"].get("class")
+        handler_file = entry["handler"]["file"]
         start = next(
             (
                 method
@@ -216,8 +191,9 @@ def build_outbound_calls(
                     outbound.append(
                         {
                             "input": {
-                                "operation": f"{handler['method']} {handler['path']}",
-                                "handler": handler["handler"],
+                                "operation": entry["operation"],
+                                "source": entry["source"],
+                                "handler": entry["handler"],
                             },
                             "path": [
                                 {

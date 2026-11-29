@@ -238,7 +238,7 @@ GET /api/runs/{id}/api-flows
 | Этап | Работы | Результат | Оценка |
 |---|---|---|---|
 | P0 | Spike Tree-sitter vs Doxygen; схема `ApiFlowEdge` | **Завершён** (PoC удалён; итог зафиксирован в ADR-0024/0026) | 2–3 дня |
-| P1 | Syntax index + route/handler detection (Java/TS/Python) | **Завершён** — artifact `syntax`, `/handlers` | 1–2 недели |
+| P1 | Syntax index + route/handler detection (Java/TS/Python/C++/Go/C#/C) | **Завершён** — artifact `syntax`, `/handlers` | 1–2 недели |
 | P2 | Call graph/resolver + client calls для Java/TS/Python/C++ POCO | **Завершён** — HTTP + PostgreSQL/Redis/S3/RabbitMQ/Kafka; `outbound_calls`, `api_flows`, вкладка UI | 2–3 недели |
 | P3 | URL resolution + match с API-каталогом + confidence | `api_flows` | 1–2 недели |
 | P4 | JSONB/API/UI, тесты, фича-флаг | UI + endpoint | 1 неделя |

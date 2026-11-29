@@ -3,7 +3,7 @@
 - **Статус:** Заменено ADR-0028 (нет worker/analyzer)
 - **Дата:** 2026-11-24
 
-> Заменено [ADR-0028](0028-three-services-memory-queue.md).
+> Заменено [ADR-0028](0028-three-services-db-queue.md).
 
 ## Контекст
 

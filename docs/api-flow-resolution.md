@@ -387,7 +387,7 @@ POST /users
   считается HTTP, но эвристики остаются);
 - FastAPI `include_router(prefix=...)` не суммируется с prefix роутера;
 - C++ поддерживает только POCO `dispatch`-паттерн; другие C++ фреймворки — P5;
-- Kotlin/Go пока не входят в syntax-index;
+- Kotlin пока не входит в syntax-index;
 - нет runtime-трафика, DI-прокси и reflection.
 
 ## 10. Диагностика

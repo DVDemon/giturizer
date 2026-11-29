@@ -3,11 +3,15 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { ProjectsPage } from "./components/ProjectsPage";
 import { ScanPage } from "./components/ScanPage";
+import { TasksPage } from "./components/TasksPage";
 
-type Page = "projects" | "scan";
+type Page = "projects" | "tasks" | "scan";
 
 function parseHash(): { page: Page; projectId: string | null } {
   const hash = window.location.hash.replace(/^#/, "");
+  if (hash === "tasks") {
+    return { page: "tasks", projectId: null };
+  }
   if (hash === "scan") {
     return { page: "scan", projectId: null };
   }
@@ -70,6 +74,11 @@ export default function App() {
     navigate("projects");
   }
 
+  function showTasks() {
+    setPage("tasks");
+    navigate("tasks");
+  }
+
   function showScan() {
     setPage("scan");
     navigate(
@@ -99,6 +108,12 @@ export default function App() {
             Проекты
           </button>
           <button
+            className={page === "tasks" ? "nav-tab active" : "nav-tab"}
+            onClick={showTasks}
+          >
+            Задачи
+          </button>
+          <button
             className={page === "scan" ? "nav-tab active" : "nav-tab"}
             onClick={showScan}
           >
@@ -113,6 +128,8 @@ export default function App() {
       <main className="content content-wide">
         {page === "projects" ? (
           <ProjectsPage onOpenProject={openProject} />
+        ) : page === "tasks" ? (
+          <TasksPage onOpenProject={openProject} />
         ) : selectedProjectId ? (
           <ScanPage projectId={selectedProjectId} onBack={showProjects} />
         ) : (

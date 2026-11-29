@@ -13,11 +13,15 @@ Doxygen хорошо работает для C++ call graph, но огранич
 
 ## Решение
 
-- Tree-sitter используется как **syntax-index** для Java, TypeScript и Python.
+- Tree-sitter используется как **syntax-index** для Java, TypeScript/TSX, Python, C++,
+  Go, C# и C.
 - Детектируются:
   - Spring/JAX-RS (`@RestController`, `@RequestMapping`, `@GetMapping`, ...);
   - NestJS (`@Controller`, `@Get/@Post/...`), Express/Fastify (`app.get/...`);
-  - FastAPI (`@router.post`, `APIRouter(prefix=...)`), Flask (`@app.route`).
+  - FastAPI (`@router.post`, `APIRouter(prefix=...)`), Flask (`@app.route`);
+  - Go: gin/echo/chi-роуты (`r.GET("/path", handler)`);
+  - C#: ASP.NET Core атрибуты (`[HttpGet]`, `[HttpPost]`, ...);
+  - C: индексируются imports/функции/вызовы (без HTTP-роутов).
 - Class-level prefix + method path нормализуются; path-параметры → `{}`.
 - `@FeignClient`/клиентские интерфейсы исключаются из входных API.
 - Результат — artifact `syntax` (`syntax.json`) и
@@ -35,7 +39,7 @@ Doxygen хорошо работает для C++ call graph, но огранич
 
 ## Последствия
 
-- (+) Единый AST-слой для Java/TS/Python, точные `file:line`.
+- (+) Единый AST-слой для Java/TS/Python/C++/Go/C#/C, точные `file:line`.
 - (+) Artifact пригоден для P2 call graph.
 - (+) Зависимости локализованы extra `syntax`.
 - (−) Нужны отдельные route-правила на фреймворк.

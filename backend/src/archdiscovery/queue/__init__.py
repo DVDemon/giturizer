@@ -1,1 +1,1 @@
-"""In-memory очередь задач (ThreadPoolExecutor)."""
+"""Очередь задач анализа на базе PostgreSQL."""

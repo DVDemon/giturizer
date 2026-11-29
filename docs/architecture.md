@@ -28,7 +28,7 @@
 | 1 | Бэкенд | Python + FastAPI | Принято |
 | 2 | БД | PostgreSQL (метаданные/артефакты/JSON-отчёт/C4) | Принято |
 | 3 | Веб-визуализация | Свой вьюер (Graphviz/Mermaid + API-каталог) | Принято |
-| 4 | Модель выполнения | Асинхронная очередь в памяти (ThreadPoolExecutor) | Принято |
+| 4 | Модель выполнения | Асинхронная очередь в PostgreSQL (один воркер) | Принято |
 | 5 | Анализаторы | In-process в `api` (ArchGuard, doxygen, tree-sitter) | Принято |
 | 6 | Источники развёртывания | Dockerfile/compose, k8s, Helm, ArgoCD, GitLab CI | Принято |
 | 7 | Источники API | OpenAPI, gRPC/protobuf, GraphQL, аннотации фреймворков | Принято |
@@ -38,7 +38,7 @@
 | 11 | Выполнение анализа | Фоновый поток в `api` + локальный volume `/data` | Принято |
 | 12 | Доступ к GitLab/GitHub | access token (опционально) | Принято |
 | 13 | Провайдеры | GitHub (public) + GitLab, авто-ветка | Принято |
-| 14 | Анализатор | Tree-sitter (Java/TS/Python/C++ POCO) + ArchGuard + C++ (doxygen), submodules | Принято |
+| 14 | Анализатор | Tree-sitter (Java/TS/Python/C++ POCO/Go/C#/C) + ArchGuard + C++ (doxygen), submodules | Принято |
 
 Полный реестр — в [`docs/adr/README.md`](adr/README.md).
 
@@ -74,7 +74,7 @@ flowchart TB
 | Контейнер | Технология | Назначение |
 |-----------|------------|------------|
 | `web` | React + TypeScript (Vite), unprivileged nginx | SPA: ввод URL, список проектов/запусков, визуализация |
-| `api` | Python + FastAPI + Graphviz + Java 21 + Tree-sitter + инструменты анализа | REST API, CRUD, in-memory очередь, пайплайн и анализаторы in-process |
+| `api` | Python + FastAPI + Graphviz + Java 21 + Tree-sitter + инструменты анализа | REST API, CRUD, очередь задач в PostgreSQL, пайплайн и анализаторы in-process |
 | `postgres` | PostgreSQL 16 | Метаданные + JSON-отчёты + внутренняя C4-модель |
 
 > Примечание: `api` выполняет пайплайн и анализаторы **в своём процессе**; клон и артефакты
@@ -87,12 +87,12 @@ flowchart LR
     subgraph api
         A1[ProjectController] --> A2[ProjectService]
         A2 --> A3[RunService]
-        A3 --> A4[MemoryQueue]
+        A3 --> A4[DatabaseQueueWorker]
         A4 --> P[Pipeline Orchestrator]
         P --> W2[TechDetector] --> W3[AnalyzerDispatcher] --> W4[ApiExtractor] --> W5[DeploymentExtractor] --> W6[ModelMerger] --> W7[C4ModelBuilder] --> W8[ReportBuilder] --> W9[Persister]
         A5[ResultController] --> A6[ResultService]
     end
-    A4 -->|thread| P
+    A4 -->|одна задача| P
 ```
 
 ### 5.1 Пайплайн анализа (этапы)
@@ -107,7 +107,7 @@ flowchart LR
    `package.json`). Формирует первичный реестр технологий.
 4. **Language analysis** — по обнаруженным языкам `api` последовательно вызывает анализаторы
    in-process (функции, а не отдельные контейнеры):
-   - Java / TypeScript / Python / C++ POCO → **Tree-sitter syntax-index** (endpoint → handler, call graph, outbound calls, source ranges);
+   - Java / TypeScript / Python / C++ POCO / Go / C# / C → **Tree-sitter syntax-index** (endpoint → handler, call graph, outbound calls, source ranges);
    - React frontend → **Tree-sitter API index** (Api/axios/fetch, gateway prefixes,
      React Router, page → hook → API flows);
      подробно: [api-flow-resolution.md](api-flow-resolution.md);
@@ -275,8 +275,8 @@ volumes: { data: {}, pgdata: {} }
 
 - **Изоляция**: анализаторы работают in-process в `api`; сбой одного инструмента не
   валит пайплайн (ошибки уровня инструмента ловятся и помечаются, остальные этапы продолжаются).
-- **Масштаб**: параллелизм запусков ограничен in-memory `ThreadPoolExecutor` (`analyzer_workers`);
-  горизонтальное масштабирование — вынос очереди в отдельный сервис (v2).
+- **Масштаб**: очередь задач хранится в PostgreSQL; воркер один, задачи выполняются по одной;
+  горизонтальное масштабирование — внешняя очередь/блокировки (v2).
 - **UI**: два таба — «Проекты» (серверная пагинация/фильтры/сортировка) и
   «Сканирование» (стадия, прогресс, счётчики, живые обновления).
 - **Безопасность**: access token (GitLab/GitHub) хранится зашифрованно (Fernet/KMS), ошибки клонирования

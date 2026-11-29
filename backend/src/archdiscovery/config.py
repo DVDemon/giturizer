@@ -24,7 +24,6 @@ class Settings(BaseSettings):
 
     clone_timeout: int = 1200
     analyzer_timeout: int = 3600
-    analyzer_workers: int = 2
     keep_repos: bool = False
 
     cors_origins: list[str] = ["http://localhost:8080", "http://localhost:5173"]

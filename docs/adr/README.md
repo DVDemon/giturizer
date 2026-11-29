@@ -35,7 +35,7 @@
 | [0025](0025-external-services-flow.md) | Не-HTTP внешние вызовы в API flow | Принято |
 | [0026](0026-poco-cpp.md) | C++/POCO в API-flow | Принято |
 | [0027](0027-container-dedupe.md) | Дедупликация контейнеров C4 по build source | Принято |
-| [0028](0028-three-services-memory-queue.md) | Три сервиса и очередь в памяти | Принято |
+| [0028](0028-three-services-db-queue.md) | Три сервиса и очередь задач в PostgreSQL | Принято |
 
 ## Шаблон записи
 

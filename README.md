@@ -166,7 +166,7 @@ make typecheck   # mypy
 
 | Сервис | Назначение |
 |--------|------------|
-| `api` | FastAPI, REST API, in-memory очередь, пайплайн и анализаторы in-process |
+| `api` | FastAPI, REST API, очередь задач в PostgreSQL, пайплайн и анализаторы in-process |
 | `web` | React/TS SPA |
 | `postgres` | PostgreSQL 16 — метаданные и артефакты |
 

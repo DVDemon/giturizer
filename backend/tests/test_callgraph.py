@@ -140,7 +140,9 @@ def test_report_includes_api_flows(client: TestClient, session: Session) -> None
 
     response = client.get(f"/api/runs/{run.id}/report")
     assert response.status_code == 200
-    assert response.json()["api_flows"] == [flow]
+    assert response.json()["api_flows"] == [
+        {**flow, "input": {**flow["input"], "service": "Orders.java"}}
+    ]
 
 
 def test_resolves_typed_python_dependency_to_create(tmp_path: Path) -> None:

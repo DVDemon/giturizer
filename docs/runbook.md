@@ -17,7 +17,7 @@
 | `API_PORT` / `WEB_PORT` | 8000 / 8080 | порты на хосте |
 | `POSTGRES_USER/PASSWORD/DB` | archdiscovery | PostgreSQL |
 | `DATABASE_URL` | `postgresql+psycopg://...@postgres:5432/...` | подключение к БД |
-| `ANALYZER_WORKERS` | 2 | число фоновых потоков анализа (in-memory очередь) |
+| — | — | очередь однопоточная, задачи выполняются по одной |
 | `DATA_DIR` | `/data` | клоны и артефакты |
 | `TOKEN_ENCRYPTION_KEY` | dev-значение | ключ шифрования токенов GitHub/GitLab |
 | `CLONE_TIMEOUT` | 1200 | таймаут `git clone` (с submodules), сек |
@@ -80,8 +80,8 @@ API_URL=http://localhost:8000 GITLAB_URL=https://gitlab.com/group/repo \
 docker compose logs -f api
 ```
 
-Очередь — in-memory внутри `api` (`ThreadPoolExecutor`). Параллелизм задаётся
-`ANALYZER_WORKERS`; отдельного брокера нет.
+Очередь — **в PostgreSQL** (таблица `analysis_runs` со статусами). Один фоновый
+воркер `api` выполняет задачи строго по одной.
 
 ## 6. Данные и ретеншн
 
@@ -136,11 +136,11 @@ docker run --rm -v archdiscovery_data:/data -v "$PWD":/backup alpine \
 | C4 `503 graphviz unavailable` | пересоберите `api` (`graphviz`/`fdp` в образе), проверьте `docker compose exec api fdp -V` |
 | C4 пустая/мелкая | откройте `GET /api/runs/{id}/c4.svg`, используйте масштаб 150–200%; Mermaid — как fallback |
 | JSON-отчёт пустой/404 | проверьте `GET /api/runs/{id}/report`; для старых запусков отчёт собирается лениво, для новых — на этапе analysis; логи `api` |
-| `/handlers` пустой | artifact `syntax` в `/results`; проверьте языки (Java/TS/Python), логи `api`, наличие Tree-sitter в образе (`pip show tree-sitter-language-pack`) |
+| `/handlers` пустой | artifact `syntax` в `/results`; проверьте языки (Java/TS/Python/C++/Go/C#/C), логи `api`, наличие Tree-sitter в образе (`pip show tree-sitter-language-pack`) |
 | `/outbound-calls` пустой | P2 ищет HTTP и внешние БД/кэш/очереди по callee/imports; проверьте `outbound_calls` в artifact и лимиты глубины |
 | 502 от `web` на `/api/*` | nginx не должен кешировать IP `api`; проверьте `resolver 127.0.0.11` и переменную `$api_upstream` в `web/nginx.conf`, пересоберите `web` |
 | Порт занят | измените `API_PORT`/`WEB_PORT` в `.env` |
-| Очередь растёт | увеличьте `ANALYZER_WORKERS` (in-memory); помните про CPU/GIL |
+| Очередь растёт | воркер один; проверьте висящие `queued`/`running` и логи `api` |
 | Мало места | очистка артефактов (см. §6), `docker system prune` |
 
 ## 10. Удаление проекта

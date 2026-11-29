@@ -1611,3 +1611,18 @@ p {
 .flow-empty {
   margin-top: 12px;
 }
+
+.task-status {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
+
+.error-text {
+  color: var(--red);
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

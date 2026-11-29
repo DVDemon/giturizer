@@ -49,6 +49,9 @@ SYNTAX_LANGUAGES = {
     "JavaScript/TypeScript": "typescript",
     "Python": "python",
     "C++": "cpp",
+    "Go": "go",
+    "C#": "csharp",
+    "C": "c",
 }
 
 ARCHGUARD_LANGUAGES = {

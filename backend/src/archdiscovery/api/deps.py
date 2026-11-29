@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from archdiscovery.config import settings
 from archdiscovery.crypto import TokenCipher
 from archdiscovery.db.session import get_session
-from archdiscovery.queue.memory import enqueue_run
+from archdiscovery.queue.worker import notify_queue
 from archdiscovery.services.projects import ProjectService
 from archdiscovery.services.runs import RunService
 
@@ -24,7 +24,8 @@ def get_project_service(
 
 
 def publish_run_task(run_id: uuid.UUID) -> None:
-    enqueue_run(run_id)
+    del run_id
+    notify_queue()
 
 
 def get_publisher() -> Callable[[uuid.UUID], None]:

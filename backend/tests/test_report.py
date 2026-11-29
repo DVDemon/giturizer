@@ -85,3 +85,45 @@ def test_build_report_groups_api_and_deployment() -> None:
     assert methods["Docker Compose"][0]["ports"] == ["5432:5432"]
     assert methods["Dockerfile"][0]["image"] == "python"
     assert methods["Dockerfile"][0]["image_version"] == "3.12-slim"
+
+
+def test_build_report_attaches_service_to_api_flows() -> None:
+    report = build_report(
+        technologies=[],
+        api_specs=[
+            {
+                "kind": "annotations",
+                "name": "services/shop/main.py",
+                "spec": {
+                    "file": "services/shop/main.py",
+                    "framework": "fastapi",
+                    "endpoints": [{"method": "GET", "path": "/items"}],
+                },
+            }
+        ],
+        deployment={},
+        api_flows=[
+            {
+                "input": {
+                    "operation": "GET /items",
+                    "handler": {
+                        "file": "services/shop/main.py",
+                        "line": 3,
+                        "symbol": "list_items",
+                    },
+                },
+                "path": [],
+                "output": {
+                    "callee": "requests.get",
+                    "file": "services/shop/main.py",
+                    "line": 10,
+                    "urls": ["https://api.example.com"],
+                    "kind": "http",
+                },
+                "confidence": 0.75,
+                "status": "partial",
+            }
+        ],
+    )
+
+    assert report["api_flows"][0]["input"]["service"] == "shop"

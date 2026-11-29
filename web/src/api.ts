@@ -1,6 +1,7 @@
 import type {
   C4Model,
   PagedProjects,
+  PagedTasks,
   Project,
   Run,
   RunResults,
@@ -46,6 +47,12 @@ export interface ProjectListParams {
   per_page?: number;
 }
 
+export interface TaskListParams {
+  status?: string;
+  page?: number;
+  per_page?: number;
+}
+
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
@@ -77,6 +84,17 @@ export const api = {
       body: JSON.stringify({}),
     }),
   run: (runId: string) => request<Run>(`/api/runs/${runId}`),
+
+  tasks: (params: TaskListParams = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") {
+        query.set(key, String(value));
+      }
+    }
+    const suffix = query.toString();
+    return request<PagedTasks>(`/api/tasks${suffix ? `?${suffix}` : ""}`);
+  },
 
   results: (runId: string) =>
     request<RunResults>(`/api/runs/${runId}/results`),

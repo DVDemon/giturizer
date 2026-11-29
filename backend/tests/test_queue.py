@@ -1,12 +1,15 @@
-from concurrent.futures import ThreadPoolExecutor
-
-from archdiscovery.queue.memory import enqueue_run, get_executor, shutdown
 from archdiscovery.queue.tasks import run_analysis
+from archdiscovery.queue.worker import (
+    QueueWorker,
+    get_worker,
+    notify_queue,
+    start_worker,
+    stop_worker,
+)
 
 
-def test_memory_queue_uses_thread_pool() -> None:
-    executor = get_executor()
-    assert isinstance(executor, ThreadPoolExecutor)
-    assert callable(run_analysis)
-    assert callable(enqueue_run)
-    shutdown(wait=True)
+def test_queue_worker_api_surface() -> None:
+    worker = get_worker()
+    assert isinstance(worker, QueueWorker)
+    for fn in (run_analysis, notify_queue, start_worker, stop_worker):
+        assert callable(fn)

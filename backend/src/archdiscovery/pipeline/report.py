@@ -289,6 +289,30 @@ def _build_deployment(deployment: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in result if item["services"]]
 
 
+def attach_flow_services(
+    api_flows: list[dict[str, Any]] | None,
+    api: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Проставляет `input.service` (сервис, выставляющий интерфейс) в каждый поток."""
+    operation_to_service = {
+        method["operation"]: service["service"]
+        for service in api
+        for method in service.get("methods", [])
+    }
+    result: list[dict[str, Any]] = []
+    for flow in api_flows or []:
+        enriched = dict(flow)
+        input_ = dict(flow.get("input") or {})
+        operation = input_.get("operation")
+        if not input_.get("service"):
+            input_["service"] = operation_to_service.get(operation) or _service_from_source(
+                str(input_.get("handler", {}).get("file", ""))
+            )
+        enriched["input"] = input_
+        result.append(enriched)
+    return result
+
+
 def build_report(
     *,
     technologies: list[dict[str, Any]],
@@ -297,9 +321,10 @@ def build_report(
     api_flows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Собирает единый JSON-отчёт из уже извлечённых артефактов."""
+    api = _build_api(api_specs)
     return {
         "technologies": [_technology_item(item) for item in technologies],
-        "api": _build_api(api_specs),
+        "api": api,
         "deployment": _build_deployment(deployment),
-        "api_flows": api_flows or [],
+        "api_flows": attach_flow_services(api_flows, api),
     }

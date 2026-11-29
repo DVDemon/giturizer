@@ -5,7 +5,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from archdiscovery.config import settings
 
-engine = create_engine(settings.database_url, pool_pre_ping=True)
+
+def _connect_args(url: str) -> dict:
+    if url.startswith("postgresql"):
+        return {"options": "-c search_path=archdiscovery,public"}
+    return {}
+
+
+engine = create_engine(
+    settings.database_url,
+    pool_pre_ping=True,
+    connect_args=_connect_args(settings.database_url),
+)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 

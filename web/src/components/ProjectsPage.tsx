@@ -7,12 +7,14 @@ import type { PagedProjects } from "../types";
 
 const PAGE_SIZES = [10, 20, 50, 100];
 const SORT_OPTIONS = [
-  { value: "last_scan_at:desc", label: "Сканирование ↓" },
-  { value: "last_scan_at:asc", label: "Сканирование ↑" },
   { value: "name:asc", label: "Имя А→Я" },
   { value: "name:desc", label: "Имя Я→А" },
-  { value: "created_at:desc", label: "Дата создания ↓" },
   { value: "repo_url:asc", label: "URL А→Я" },
+  { value: "repo_url:desc", label: "URL Я→А" },
+  { value: "created_at:desc", label: "Дата создания ↓" },
+  { value: "created_at:asc", label: "Дата создания ↑" },
+  { value: "last_scan_at:desc", label: "Последнее сканирование ↓" },
+  { value: "last_scan_at:asc", label: "Последнее сканирование ↑" },
 ];
 
 const EMPTY_FORM = { name: "", repo_url: "", branch: "", token: "" };
@@ -29,7 +31,7 @@ export function ProjectsPage({ onOpenProject }: Props) {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [provider, setProvider] = useState("");
-  const [sortValue, setSortValue] = useState("last_scan_at:desc");
+  const [sortValue, setSortValue] = useState("name:asc");
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [data, setData] = useState<PagedProjects | null>(null);

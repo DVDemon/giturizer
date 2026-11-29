@@ -30,3 +30,15 @@ class RunRead(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class TaskRead(RunRead):
+    project_name: str
+    repo_url: str
+
+
+class PagedTasks(BaseModel):
+    items: list[TaskRead]
+    total: int
+    page: int
+    per_page: int

@@ -17,6 +17,18 @@ export interface PagedProjects {
   per_page: number;
 }
 
+export interface Task extends Run {
+  project_name: string;
+  repo_url: string;
+}
+
+export interface PagedTasks {
+  items: Task[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
 export interface Run {
   id: string;
   project_id: string;
@@ -186,6 +198,7 @@ export interface ApiFlowStep {
 export interface ApiFlow {
   input: {
     operation: string;
+    service?: string;
     handler: ApiFlowHandler;
   };
   path: ApiFlowStep[];

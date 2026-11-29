@@ -9,6 +9,11 @@ from typing import Any
 from tree_sitter import Node
 from tree_sitter_language_pack import get_parser
 
+from archdiscovery.analyzer.syntax.markers import (
+    CONSUMER_ANNOTATION_RE,
+    CONSUMER_KIND_BY_ANNOTATION,
+)
+
 HTTP_DECORATOR_RE = re.compile(r"@(?:[A-Za-z_]\w*\.)?(get|post|put|delete|patch)\b", re.IGNORECASE)
 JAVA_MAPPING_RE = re.compile(r"@(Get|Post|Put|Delete|Patch)Mapping\b", re.IGNORECASE)
 JAXRS_MAPPING_RE = re.compile(r"@(GET|POST|PUT|DELETE|PATCH)\b")
@@ -231,8 +236,106 @@ def build_handlers(files: list[dict[str, Any]], repo_path: Path) -> list[dict[st
             handlers.extend(python_routes(file_entry, repo_path))
         elif language == "cpp":
             handlers.extend(cpp_routes(file_entry, repo_path))
+        elif language == "go":
+            handlers.extend(go_routes(file_entry, repo_path))
+        elif language == "csharp":
+            handlers.extend(csharp_routes(file_entry))
     handlers.sort(key=lambda item: (item["handler"]["file"], item["handler"]["line"], item["path"]))
     return handlers
+
+
+GO_METHOD_RE = re.compile(r"\.(get|post|put|delete|patch|head|options)$", re.IGNORECASE)
+
+
+def _go_text(node: Node, source: bytes) -> str:
+    return source[node.start_byte : node.end_byte].decode("utf-8", "replace")
+
+
+def go_routes(file_entry: dict[str, Any], repo_path: Path) -> list[dict[str, Any]]:
+    """Go: gin/echo/chi-роуты вида r.GET("/path", handler)."""
+    path = repo_path / file_entry["file"]
+    try:
+        source = path.read_bytes()
+    except OSError:
+        return []
+    tree = get_parser("go").parse(source)
+    routes: list[dict[str, Any]] = []
+
+    def walk(node: Node) -> None:
+        if node.type == "call_expression":
+            function = node.child_by_field_name("function")
+            arguments = node.child_by_field_name("arguments")
+            if function is not None and arguments is not None:
+                callee = _go_text(function, source)
+                if callee.lower().startswith("http."):
+                    return
+                match = GO_METHOD_RE.search(callee)
+                if match:
+                    route_path = ""
+                    handler = ""
+                    for child in arguments.children:
+                        if child.type in {
+                            "interpreted_string_literal",
+                            "raw_string_literal",
+                            "string_literal",
+                        }:
+                            if not route_path:
+                                route_path = _go_text(child, source).strip('"`').strip("'")
+                        elif child.type in {"identifier", "selector_expression"} and not handler:
+                            handler = _go_text(child, source)
+                    if route_path or handler:
+                        routes.append(
+                            {
+                                "method": match.group(1).upper(),
+                                "path": _normalize_path("", route_path),
+                                "handler": {
+                                    "file": file_entry["file"],
+                                    "line": node.start_point.row + 1,
+                                    "symbol": handler or "anonymous",
+                                    "class": None,
+                                    "language": "go",
+                                    "framework": "Gin",
+                                },
+                                "source": {
+                                    "file": file_entry["file"],
+                                    "line": node.start_point.row + 1,
+                                },
+                                "framework": "Gin",
+                                "confidence": 0.6,
+                            }
+                        )
+        for child in node.children:
+            walk(child)
+
+    walk(tree.root_node)
+    return routes
+
+
+CSHARP_METHOD_RE = re.compile(r"\b(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)\b", re.IGNORECASE)
+
+
+def csharp_routes(file_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """C#: ASP.NET Core атрибуты [HttpGet] и т.п."""
+    routes: list[dict[str, Any]] = []
+    for annotation in file_entry["annotations"]:
+        if annotation["owner_kind"] != "function":
+            continue
+        match = CSHARP_METHOD_RE.search(annotation["raw"])
+        if not match:
+            continue
+        method = match.group(1)[4:].upper()
+        path = _arg(annotation["raw"])
+        routes.append(
+            _handler(
+                method=method,
+                path=_normalize_path("", path),
+                annotation=annotation,
+                framework="ASP.NET Core",
+                confidence=0.85,
+            )
+        )
+        routes[-1]["handler"]["language"] = "csharp"
+    return routes
 
 
 CPP_ROUTE_CALL_IGNORES = {
@@ -387,3 +490,49 @@ def cpp_routes(file_entry: dict[str, Any], repo_path: Path) -> list[dict[str, An
         key = (route["method"], route["path"], route["handler"]["symbol"])
         unique.setdefault(key, route)
     return list(unique.values())
+
+
+CONSUMER_TOPIC_RE = re.compile(
+    "(?:topics|queues|destination|value|pattern)\\s*=\\s*['\"]([^'\"]+)['\"]"
+)
+
+
+def _consumer_topic(raw: str) -> str:
+    match = CONSUMER_TOPIC_RE.search(raw)
+    if match:
+        return match.group(1)
+    match = re.search("['\"]([^'\"]+)['\"]", raw)
+    return match.group(1) if match else ""
+
+
+def build_consumers(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """MQ-консьюмеры (RabbitMQ/JMS/Kafka/NATS/Celery) как старт цепочки."""
+    consumers: list[dict[str, Any]] = []
+    for file_entry in files:
+        language = file_entry["language"]
+        for annotation in file_entry["annotations"]:
+            if annotation["owner_kind"] != "function":
+                continue
+            match = CONSUMER_ANNOTATION_RE.search(annotation["raw"])
+            if not match:
+                continue
+            marker = match.group(1).lower()
+            kind = CONSUMER_KIND_BY_ANNOTATION.get(marker, "mq")
+            topic = _consumer_topic(annotation["raw"])
+            consumers.append(
+                {
+                    "kind": kind,
+                    "operation": f"CONSUME {topic}" if topic else f"CONSUME {kind}",
+                    "topic": topic,
+                    "handler": {
+                        "file": annotation["file"],
+                        "line": annotation["line"],
+                        "symbol": annotation["owner"],
+                        "class": annotation.get("owner_class"),
+                        "language": language,
+                        "framework": marker,
+                    },
+                    "source": {"file": annotation["file"], "line": annotation["line"]},
+                }
+            )
+    return consumers

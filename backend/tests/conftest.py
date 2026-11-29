@@ -32,6 +32,13 @@ def session(engine) -> Iterator[Session]:
         yield db_session
 
 
+@pytest.fixture(autouse=True)
+def disable_queue_worker(monkeypatch):
+    """В юнит-тестах не стартуем DB-воркер очереди (нет PostgreSQL)."""
+    monkeypatch.setattr("archdiscovery.api.main.start_worker", lambda: None)
+    monkeypatch.setattr("archdiscovery.api.main.stop_worker", lambda: None)
+
+
 @pytest.fixture()
 def client(session: Session) -> Iterator[TestClient]:
     def override_session() -> Iterator[Session]:

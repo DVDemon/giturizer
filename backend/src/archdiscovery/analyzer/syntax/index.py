@@ -9,6 +9,8 @@ from typing import Any
 from tree_sitter import Node
 from tree_sitter_language_pack import get_parser
 
+from archdiscovery.analyzer.syntax.markers import HTTP_CLIENT_MARKERS
+
 LANGUAGE_BY_SUFFIX = {
     ".java": "java",
     ".ts": "typescript",
@@ -20,11 +22,17 @@ LANGUAGE_BY_SUFFIX = {
     ".hpp": "cpp",
     ".hh": "cpp",
     ".h": "cpp",
+    ".c": "c",
+    ".go": "go",
+    ".cs": "csharp",
 }
 IMPORT_TYPES = {
     "import_declaration",
     "import_statement",
     "import_from_statement",
+    "using_directive",
+    "preproc_include",
+    "import_spec",
 }
 CLASS_TYPES = {
     "class_declaration",
@@ -32,6 +40,8 @@ CLASS_TYPES = {
     "class_definition",
     "class_specifier",
     "struct_specifier",
+    "struct_declaration",
+    "type_spec",
 }
 FUNCTION_TYPES = {
     "function_declaration",
@@ -39,19 +49,25 @@ FUNCTION_TYPES = {
     "method_definition",
     "function_definition",
 }
-CALL_TYPES = {"call_expression", "method_invocation", "call"}
-ANNOTATION_TYPES = {"annotation", "marker_annotation", "decorator"}
-STRING_TYPES = {"string_literal", "string", "raw_string_literal"}
+CALL_TYPES = {"call_expression", "method_invocation", "call", "invocation_expression"}
+ANNOTATION_TYPES = {"annotation", "marker_annotation", "decorator", "attribute"}
+STRING_TYPES = {
+    "string_literal",
+    "string",
+    "raw_string_literal",
+    "interpreted_string_literal",
+    "verbatim_string_literal",
+    "interpolated_string_expression",
+    "system_lib_string",
+    "string_content",
+}
 URL_RE = re.compile(r"https?://[^\s\"'`]+|/api/v\d+/[^\s\"'`]+")
 TYPE_ANNOTATION_RE = re.compile(r"\b([A-Za-z_]\w*)\s*:\s*([A-Z][A-Za-z0-9_.]*)")
 JAVA_TYPE_RE = re.compile(
     r"\b([A-Z][A-Za-z0-9_<>?, ]*?)\s+([a-z_]\w*)\s*(?=[=;,\)]|$)", re.MULTILINE
 )
 CPP_TYPE_RE = re.compile(r"\b([A-Z]\w*(?:::\w+)*)\s*[&*]+\s*([a-z_]\w*)")
-HTTP_CLIENT_RE = re.compile(
-    r"(?i)(?:axios|httpx|requests|aiohttp|resttemplate|webclient|feign|okhttp|httpclient|httpservice|superagent)"
-    r"(?:\.|\()|(?:^|\.)fetch(?:\(|$)|(?:^|\.)got(?:\(|$)"
-)
+HTTP_CLIENT_RE = re.compile("(?i)" + "|".join(re.escape(marker) for marker in HTTP_CLIENT_MARKERS))
 
 
 def _text(node: Node, source: bytes) -> str:
@@ -86,6 +102,21 @@ def _qualified_class(node: Node, source: bytes) -> str | None:
             parts = _text(declarator, source).split("::")
             return parts[-2] if len(parts) > 1 else None
         declarator = declarator.child_by_field_name("declarator")
+    return None
+
+
+def _go_receiver_class(node: Node, source: bytes) -> str | None:
+    """Класс-приёмник Go-метода: func (h *Handler) Get(...)."""
+    for child in node.children:
+        if child.type != "parameter_list":
+            continue
+        text = _text(child, source)
+        match = re.search(r"\*\s*([A-Za-z_]\w*)", text)
+        if match:
+            return match.group(1)
+        match = re.search(r"\b([A-Za-z_]\w*)\s*\)", text)
+        if match:
+            return match.group(1)
     return None
 
 
@@ -204,6 +235,8 @@ def analyze_file(path: Path, repo: Path) -> dict[str, Any]:
             )
         if node.type in FUNCTION_TYPES:
             function_class = _qualified_class(node, source) or current_class
+            if language == "go" and node.type == "method_declaration":
+                function_class = _go_receiver_class(node, source) or function_class
             current_class = function_class
             current_function = _symbol_name(node, source)
             functions.append(current_function)

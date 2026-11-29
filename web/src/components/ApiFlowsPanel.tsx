@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { pageNumbers } from "../format";
 import type { ApiFlow } from "../types";
 
-type SortKey = "operation" | "chains" | "systems";
+type SortKey = "service" | "operation" | "chains" | "systems";
 type SortDirection = "asc" | "desc";
 
 const PAGE_SIZES = [10, 20, 50];
@@ -66,6 +66,7 @@ function flowText(flow: ApiFlow): string {
 
 interface FlowGroup {
   operation: string;
+  service: string;
   handler: ApiFlow["input"]["handler"];
   chains: ApiFlow[];
   systems: Set<string>;
@@ -76,6 +77,7 @@ function groupFlows(flows: ApiFlow[]): FlowGroup[] {
   for (const flow of flows) {
     const group = groups.get(flow.input.operation) ?? {
       operation: flow.input.operation,
+      service: flow.input.service ?? "",
       handler: flow.input.handler,
       chains: [],
       systems: new Set<string>(),
@@ -152,9 +154,10 @@ function ChainTable({ flows }: { flows: ApiFlow[] }) {
 
 export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
   const [query, setQuery] = useState("");
+  const [service, setService] = useState("");
   const [kind, setKind] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({
-    key: "operation",
+    key: "service",
     direction: "asc",
   });
   const [page, setPage] = useState(1);
@@ -162,6 +165,13 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
   const [selectedOperation, setSelectedOperation] = useState<string | null>(null);
 
   const groups = useMemo(() => groupFlows(flows), [flows]);
+  const services = useMemo(
+    () =>
+      [...new Set(flows.map((flow) => flow.input.service).filter(Boolean))].sort((a, b) =>
+        String(a).localeCompare(String(b), "ru", { sensitivity: "base" }),
+      ),
+    [flows],
+  );
   const kinds = useMemo(
     () => [...new Set(flows.map((flow) => flow.output.kind))].sort(),
     [flows],
@@ -172,6 +182,9 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
     return groups
       .map((group) => {
         const chains = group.chains.filter((flow) => {
+          if (service && flow.input.service !== service) {
+            return false;
+          }
           if (kind && flow.output.kind !== kind) {
             return false;
           }
@@ -179,12 +192,13 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
         });
         return {
           ...group,
+          service: chains[0]?.input.service ?? group.service,
           chains,
           systems: new Set(chains.map(systemKey)),
         };
       })
       .filter((group) => group.chains.length > 0);
-  }, [groups, kind, query]);
+  }, [groups, service, kind, query]);
 
   const sortedGroups = useMemo(() => {
     return [...filteredGroups].sort((left, right) => {
@@ -193,6 +207,10 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
         result = left.chains.length - right.chains.length;
       } else if (sort.key === "systems") {
         result = left.systems.size - right.systems.size;
+      } else if (sort.key === "service") {
+        result = left.service.localeCompare(right.service, "ru", {
+          sensitivity: "base",
+        });
       } else {
         result = left.operation.localeCompare(right.operation, "ru", {
           numeric: true,
@@ -306,6 +324,21 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
           />
           <select
             className="input select"
+            value={service}
+            onChange={(event) => {
+              setService(event.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">Все сервисы</option>
+            {services.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+          <select
+            className="input select"
             value={kind}
             onChange={(event) => {
               setKind(event.target.value);
@@ -343,6 +376,7 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
           <table className="table flow-group-table">
             <thead>
               <tr>
+                <SortHeader column="service" label="Сервис" />
                 <SortHeader column="operation" label="Входная операция" />
                 <SortHeader column="chains" label="Цепочек вызовов" />
                 <SortHeader column="systems" label="Систем" />
@@ -363,6 +397,13 @@ export function ApiFlowsPanel({ flows }: { flows: ApiFlow[] }) {
                     }
                   }}
                 >
+                  <td>
+                    {group.service ? (
+                      <strong>{group.service}</strong>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
                   <td>
                     <strong>{group.operation}</strong>
                     <div className="flow-meta">

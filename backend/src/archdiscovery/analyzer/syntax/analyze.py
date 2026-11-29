@@ -11,7 +11,7 @@ import tree_sitter
 
 from archdiscovery.analyzer.syntax.callgraph import build_outbound_calls
 from archdiscovery.analyzer.syntax.index import LANGUAGE_BY_SUFFIX, analyze_file
-from archdiscovery.analyzer.syntax.routes import build_handlers
+from archdiscovery.analyzer.syntax.routes import build_consumers, build_handlers
 
 EXCLUDED_DIRS = {
     ".git",
@@ -25,7 +25,7 @@ EXCLUDED_DIRS = {
     "tests",
     "fixtures",
 }
-SUPPORTED_LANGUAGES = {"java", "typescript", "python", "cpp"}
+SUPPORTED_LANGUAGES = {"java", "typescript", "python", "cpp", "go", "csharp", "c"}
 
 
 def _iter_files(repo_path: Path, languages: set[str]) -> Iterable[Path]:
@@ -70,16 +70,19 @@ def analyze_syntax(
             progress(index, total, "Tree-sitter: индексация файлов")
 
     handlers = build_handlers(files, repo_path)
-    outbound_calls = build_outbound_calls(files, handlers)
+    consumers = build_consumers(files)
+    outbound_calls = build_outbound_calls(files, handlers, consumers)
     result = {
         "tool": "tree-sitter",
         "version": tree_sitter.__version__,
         "languages": sorted({item["language"] for item in files}),
         "handlers": handlers,
+        "consumers": consumers,
         "outbound_calls": outbound_calls,
         "stats": {
             "files": len(files),
             "handlers": len(handlers),
+            "consumers": len(consumers),
             "outbound_calls": len(outbound_calls),
             "languages": sorted({item["language"] for item in files}),
         },

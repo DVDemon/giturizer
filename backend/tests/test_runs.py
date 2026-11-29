@@ -121,3 +121,33 @@ def test_results_by_url_not_found(client: TestClient) -> None:
         json={"url": "https://github.com/acme/missing"},
     )
     assert response.status_code == 404
+
+
+def test_tasks_list_endpoint(client: TestClient, session: Session) -> None:
+    from archdiscovery.db.models import AnalysisRun, Project, RunStatus
+
+    project = Project(
+        name="demo",
+        repo_url="https://github.com/acme/demo",
+        provider="github",
+    )
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+
+    done = AnalysisRun(project_id=project.id, status=RunStatus.done)
+    queued = AnalysisRun(project_id=project.id, status=RunStatus.queued)
+    session.add_all([done, queued])
+    session.commit()
+
+    response = client.get("/api/tasks")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert {item["project_name"] for item in body["items"]} == {"demo"}
+    assert {item["repo_url"] for item in body["items"]} == {"https://github.com/acme/demo"}
+
+    filtered = client.get("/api/tasks?status=queued")
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["status"] == "queued"

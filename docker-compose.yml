@@ -8,6 +8,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-archdiscovery}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archdiscovery}
       POSTGRES_DB: ${POSTGRES_DB:-archdiscovery}
+    ports:
+      - 15432:5432
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -30,7 +32,6 @@ services:
       DATA_DIR: ${DATA_DIR:-/data}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-dev-insecure-change-me}
-      ANALYZER_WORKERS: ${ANALYZER_WORKERS:-2}
     volumes:
       - data:/data
     ports:

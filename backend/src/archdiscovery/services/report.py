@@ -12,7 +12,7 @@ from archdiscovery.db.models import (
     RunArtifact,
     TechRegistry,
 )
-from archdiscovery.pipeline.report import build_report
+from archdiscovery.pipeline.report import attach_flow_services, build_report
 from archdiscovery.services.errors import NotFoundError
 from archdiscovery.services.syntax_api import (
     load_syntax_handlers,
@@ -46,8 +46,8 @@ def get_run_report(session: Session, run_id: Any) -> dict[str, Any]:
     handlers = load_syntax_handlers(session, run_id)
     if snapshot is not None and snapshot.report:
         report = dict(snapshot.report)
-        report["api_flows"] = api_flows
         merged = merge_into_report(report, handlers, service_name)
+        merged["api_flows"] = attach_flow_services(api_flows, merged.get("api", []))
         if merged != snapshot.report:
             snapshot.report = merged
             session.commit()

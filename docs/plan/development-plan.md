@@ -32,7 +32,7 @@ giturizr/
 │       │   ├── main.py
 │       │   └── routes/{projects,runs,results,artifacts}.py
 │       ├── services/            # business logic: projects, runs, results
-│       ├── queue/               # in-memory queue, publisher
+│       ├── queue/               # database queue worker, publisher
 │       ├── gitlab/              # clone client
 │       └── pipeline/
 │           ├── orchestrator.py
@@ -196,7 +196,7 @@ giturizr/
 | ArchGuard меняет формат вывода | средняя | высокое | пиннинг версии, адаптер + golden-тесты |
 | Helm-шаблоны сложно рендерить | высокая | среднее | подмножество (`helm template` в контейнере) |
 | C++ даёт мало сервисной информации | высокая | среднее | честно помечать как «include/call-граф» |
-| `api`-процесс — «шумный сосед» (анализ+HTTP) | средняя | среднее | ограничение `analyzer_workers`, лимиты CPU/RAM, изоляция по каталогу `<run_id>` |
+| `api`-процесс — «шумный сосед» (анализ+HTTP) | средняя | среднее | один воркер (по одной задаче), лимиты CPU/RAM, изоляция по каталогу `<run_id>` |
 | Рост общего volume `data` (клоны/артефакты) | средняя | среднее | TTL/ретеншн, очистка после run, лимит размера |
 | Двойная запись Postgres/Neo4j | устранён | — | Neo4j удалён, один источник — PostgreSQL (ADR-0022) |
 | Долгие анализы больших репо | средняя | среднее | таймауты, лимиты, прогресс-статусы |

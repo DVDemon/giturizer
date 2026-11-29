@@ -12,7 +12,7 @@
         ├─────────────┤
         │ Contract    │  схемы API / JSON-отчёт
         ├─────────────┤
-        │ Integration │  Postgres (testcontainers), in-memory очередь
+        │ Integration │  Postgres (testcontainers), очередь задач
         ├─────────────┤
         │ Component   │  пайплайн-шаги на фикстурных репо
         ├─────────────┤
@@ -32,7 +32,7 @@
 | Слой | Инструменты |
 |------|-------------|
 | Бэкенд | `pytest`, `pytest-asyncio`, `pytest-cov`, `httpx.AsyncClient`/`TestClient`, `respx`, `freezegun`, `hypothesis` (для парсеров) |
-| Интеграция | `testcontainers-python` (postgres), in-memory `ThreadPoolExecutor` |
+| Интеграция | `testcontainers-python` (postgres), очередь задач в БД |
 | Контракты | `jsonschema` (JSON-отчёт), `schemathesis` (опц.) |
 | Анализаторы | `pytest`-обёртки + реальные образы (маркер `@pytest.mark.docker`) |
 | Веб | `vitest`, `@testing-library/react`, `msw`, `Playwright` |
@@ -67,7 +67,7 @@ tests/fixtures/repos/<name>/   →   запуск шага   →   ожидае�
 ### 3.3 Integration
 
 - Миграции + CRUD через `testcontainers` (PostgreSQL).
-- In-memory очередь: постановка `run_analysis` в `ThreadPoolExecutor` + смена статусов.
+- Очередь задач в PostgreSQL: `analysis_runs` (queued→running→done/failed) + один воркер.
 - `respx` — мок GitHub/GitLab HTTP; локальный git-репозиторий как фикстура.
 - PostgreSQL: JSON-отчёт/C4-снапшоты, консистентность данных,
   идемпотентность повторной записи, согласованность с PostgreSQL после сбоя.
@@ -127,7 +127,7 @@ GitLab-источник подменяется лёгким `git-http` конт�
 | Модуль | Unit | Component | Integration | Contract | E2E | Perf | Security |
 |--------|:----:|:---------:|:-----------:|:--------:|:---:|:----:|:--------:|
 | projects/runs API | ✅ | — | ✅ | ✅ | ✅ | — | — |
-| queue (in-memory) | ✅ | — | ✅ | — | ✅ | ✅ | — |
+| queue (postgres) | ✅ | — | ✅ | — | ✅ | ✅ | — |
 | gitlab clone | ✅ | — | ✅ | — | ✅ | — | ✅ |
 | tech_detect | ✅ | ✅ | — | — | — | — | — |
 | analyzers (in-process) | — | ✅ | ✅ | — | ✅ | ✅ | ✅ |
