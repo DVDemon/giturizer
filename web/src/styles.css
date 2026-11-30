@@ -1642,3 +1642,51 @@ p {
 .data-models-table td {
   overflow-wrap: anywhere;
 }
+
+/* UML sequence diagram */
+.sequence-wrap {
+  overflow-x: auto;
+  padding: 8px 0;
+}
+.sequence-svg {
+  width: 100%;
+  min-width: 720px;
+  display: block;
+}
+.sequence-head {
+  fill: var(--surface-2, #f4f6f8);
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.sequence-label {
+  font-size: 0.72rem;
+  fill: var(--ink);
+  font-weight: 600;
+}
+.sequence-actor {
+  fill: var(--surface-2, #f4f6f8);
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.sequence-lifeline {
+  stroke: var(--soft, #9aa3ad);
+  stroke-width: 1;
+  stroke-dasharray: 5 4;
+}
+.sequence-arrow {
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+.sequence-arrow-call {
+  stroke-dasharray: 4 3;
+}
+.sequence-msg {
+  font-size: 0.7rem;
+  fill: var(--soft, #6b7480);
+}
+
+.view-toggle {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}

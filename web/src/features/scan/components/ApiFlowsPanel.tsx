@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { pageNumbers } from "utils/formatters";
 import type { ApiFlow, DataModelLink } from "types";
 
+import { SequenceDiagram } from "./SequenceDiagram";
+
 type SortKey = "service" | "operation" | "chains" | "systems";
 type SortDirection = "asc" | "desc";
 
@@ -187,6 +189,7 @@ export function ApiFlowsPanel({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selectedOperation, setSelectedOperation] = useState<string | null>(null);
+  const [chainView, setChainView] = useState<"table" | "sequence">("table");
 
   const groups = useMemo(() => groupFlows(flows), [flows]);
   const services = useMemo(
@@ -319,7 +322,25 @@ export function ApiFlowsPanel({
               <span className="badge">{systems.size} систем</span>
             </div>
           </div>
-          <ChainTable flows={operationChains} />
+          <div className="view-toggle">
+            <button
+              className={chainView === "table" ? "button small" : "button ghost small"}
+              onClick={() => setChainView("table")}
+            >
+              Таблица
+            </button>
+            <button
+              className={chainView === "sequence" ? "button small" : "button ghost small"}
+              onClick={() => setChainView("sequence")}
+            >
+              Sequence
+            </button>
+          </div>
+          {chainView === "sequence" ? (
+            <SequenceDiagram flows={operationChains} />
+          ) : (
+            <ChainTable flows={operationChains} />
+          )}
           {link && onOpenEntity && (
             <div className="flow-detail-stats">
               {link.request && (

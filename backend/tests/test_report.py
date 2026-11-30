@@ -127,3 +127,30 @@ def test_build_report_attaches_service_to_api_flows() -> None:
     )
 
     assert report["api_flows"][0]["input"]["service"] == "shop"
+
+
+def test_syntax_specs_derive_service_from_file() -> None:
+    from archdiscovery.services.syntax_api import syntax_specs
+
+    handlers = [
+        {
+            "method": "GET",
+            "path": "/api/v1/session/{}",
+            "framework": "FastAPI",
+            "handler": {"file": "services/ai-chat/app/api/v1/sessions.py", "symbol": "get_session"},
+        },
+        {
+            "method": "GET",
+            "path": "/api/v1/product/{}",
+            "framework": "Spring",
+            "handler": {
+                "file": "services/products-service/src/main/java/ru/beeline/controller/ProductController.java",
+                "symbol": "get",
+            },
+        },
+    ]
+    specs = syntax_specs(handlers, "BeeAtlas")
+    by_service = {spec["spec"]["service"]: spec for spec in specs}
+    assert "ai-chat" in by_service
+    assert "products-service" in by_service
+    assert "BeeAtlas" not in by_service

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -24,6 +25,14 @@ def load_syntax_handlers(session: Session, run_id: Any) -> list[dict[str, Any]]:
         for handler in artifact.content.get("handlers", [])
         if isinstance(handler, dict) and handler.get("path")
     ]
+
+
+_SERVICE_RE = re.compile(r"services/([^/]+)/")
+
+
+def _service_from_path(path: str) -> str | None:
+    match = _SERVICE_RE.search(path)
+    return match.group(1) if match else None
 
 
 def _existing_endpoints(specs: list[dict[str, Any]]) -> set[tuple[str, str]]:
@@ -63,6 +72,7 @@ def syntax_specs(
         source = handler.get("handler") or {}
         file = str(source.get("file") or "syntax")
         framework = str(handler.get("framework") or "syntax")
+        handler_service = _service_from_path(file) or service
         entry = by_file.setdefault(
             file,
             {
@@ -71,7 +81,7 @@ def syntax_specs(
                 "spec": {
                     "file": file,
                     "framework": framework,
-                    "service": service,
+                    "service": handler_service,
                     "endpoints": [],
                 },
             },
@@ -95,14 +105,20 @@ def merge_into_report(
     }
     for handler in handlers:
         operation = f"{handler.get('method', '').upper()} {handler.get('path', '')}".strip()
-        if not operation or (service, operation) in existing_ops:
+        file = str((handler.get("handler") or {}).get("file") or "")
+        handler_service = _service_from_path(file) or service
+        if not operation or (handler_service, operation) in existing_ops:
             continue
         entry = next(
-            (item for item in report.setdefault("api", []) if item.get("service") == service),
+            (
+                item
+                for item in report.setdefault("api", [])
+                if item.get("service") == handler_service
+            ),
             None,
         )
         if entry is None:
-            entry = {"service": service, "methods": []}
+            entry = {"service": handler_service, "methods": []}
             report["api"].append(entry)
         entry["methods"].append(
             {
@@ -111,5 +127,5 @@ def merge_into_report(
                 "technology": str(handler.get("framework") or "syntax"),
             }
         )
-        existing_ops.add((service, operation))
+        existing_ops.add((handler_service, operation))
     return report
