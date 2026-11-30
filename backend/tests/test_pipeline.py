@@ -174,6 +174,7 @@ def test_results_endpoint(client: TestClient, session: Session, tmp_path: Path) 
         "api_flows",
         "data_models",
         "data_model_links",
+        "chains",
     }
     assert payload["technologies"]
     assert payload["api"]

@@ -242,6 +242,29 @@ export interface DataModelLink {
     source: string;
 }
 
+export interface ChainStep {
+    number: number;
+    technology: string;
+    identification: string;
+    data_model: { name: string; source: string } | null;
+    file: string;
+    line: number;
+    callee: string | null;
+}
+
+export interface ChainEntry {
+    protocol: string;
+    identification: string;
+    file: string | null;
+    line: number | null;
+    service: string | null;
+}
+
+export interface CallChain {
+    entry: ChainEntry;
+    steps: ChainStep[];
+}
+
 export interface RunReport {
     technologies: ReportTechnology[];
     api: ReportApiService[];
@@ -249,4 +272,5 @@ export interface RunReport {
     api_flows: ApiFlow[];
     data_models: DataModel[];
     data_model_links: DataModelLink[];
+    chains: CallChain[];
 }

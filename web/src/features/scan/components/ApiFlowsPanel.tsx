@@ -1,586 +1,560 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { Badge } from "components/ui/Badge";
 import { pageNumbers } from "utils/formatters";
-import type { ApiFlow, DataModelLink } from "types";
+import type { ApiFlow, CallChain, DataModelLink } from "types";
 
 import { SequenceDiagram } from "./SequenceDiagram";
 
-type SortKey = "service" | "operation" | "chains" | "systems";
+type SortKey = "service" | "identification" | "steps";
 type SortDirection = "asc" | "desc";
+type Sort = { key: SortKey; direction: SortDirection };
 
 const PAGE_SIZES = [10, 20, 50];
 
-function refName(ref: string | null): string {
-    return String(ref ?? '').replace(/^\[/, '').replace(/\]$/, '');
+function basename(path: string | null | undefined): string {
+    if (!path) return "—";
+    return path.split("/").pop() ?? path;
+}
+
+function protocolLabel(protocol: string): string {
+    const labels: Record<string, string> = {
+        rest: "REST",
+        grpc: "gRPC",
+        soap: "SOAP",
+        rabbit: "RabbitMQ",
+        kafka: "Kafka",
+    };
+    return labels[protocol] ?? protocol;
+}
+
+function technologyLabel(technology: string): string {
+    const labels: Record<string, string> = {
+        rest: "REST",
+        grpc: "gRPC",
+        soap: "SOAP",
+        rabbit: "RabbitMQ",
+        kafka: "Kafka",
+        postgresql: "PostgreSQL",
+        mysql: "MySQL",
+        mongodb: "MongoDB",
+        redis: "Redis",
+        clickhouse: "ClickHouse",
+        neo4j: "Neo4j",
+        s3: "S3",
+        database: "БД",
+    };
+    return labels[technology] ?? technology;
 }
 
 function normalizeOperation(operation: string): string {
-    const parts = operation.split(' ');
-    const method = (parts[0] ?? '').toUpperCase();
-    let path = parts.slice(1).join(' ');
-    const apiIndex = path.indexOf('/api/');
+    const parts = operation.split(" ");
+    const method = (parts[0] ?? "").toUpperCase();
+    let path = parts.slice(1).join(" ");
+    const apiIndex = path.indexOf("/api/");
     if (apiIndex > 0) {
         path = path.slice(apiIndex);
     }
-    path = path.replace(/\{[^}]+\}/g, '{}');
+    path = path.replace(/\{[^}]+\}/g, "{}");
     return `${method} ${path}`;
 }
 
-function basename(path: string): string {
-  return path.split("/").pop() ?? path;
-}
-
-function kindLabel(kind: string): string {
-  const labels: Record<string, string> = {
-    http: "HTTP",
-    postgresql: "PostgreSQL",
-    redis: "Redis",
-    s3: "S3",
-    rabbitmq: "RabbitMQ",
-    kafka: "Kafka",
-    neo4j: "Neo4j",
-    mongodb: "MongoDB",
-    elasticsearch: "Elasticsearch",
-    database: "База данных",
-    mysql: "MySQL",
-  };
-  return labels[kind] ?? kind;
-}
-
-function systemKey(flow: ApiFlow): string {
-  const url = flow.output.urls[0];
-  if (url) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.host) {
-        return `${flow.output.kind}:${parsed.host}`;
-      }
-    } catch {
-      // Относительный URL/DSN — системы считаем по типу.
+function deriveChains(flows: ApiFlow[]): CallChain[] {
+    const groups = new Map<string, ApiFlow[]>();
+    for (const flow of flows) {
+        const key = flow.input.operation;
+        const list = groups.get(key) ?? [];
+        list.push(flow);
+        groups.set(key, list);
     }
-  }
-  return flow.output.kind;
+    return [...groups.entries()].map(([operation, list]) => {
+        const ordered = [...list].sort((left, right) =>
+            left.output.file === right.output.file
+                ? left.output.line - right.output.line
+                : left.output.file.localeCompare(right.output.file),
+        );
+        const input = ordered[0].input;
+        return {
+            entry: {
+                protocol: input.source ?? "rest",
+                identification: operation,
+                file: input.handler.file,
+                line: input.handler.line,
+                service: input.service ?? null,
+            },
+            steps: ordered.map((flow, index) => ({
+                number: index + 1,
+                technology: flow.output.kind,
+                identification: flow.output.callee || flow.output.kind,
+                data_model: null,
+                file: flow.output.file,
+                line: flow.output.line,
+                callee: flow.output.callee,
+            })),
+        };
+    });
 }
 
-function systemLabel(key: string): string {
-  const [kind, host] = key.split(":", 2);
-  return host ? `${kindLabel(kind)} · ${host}` : kindLabel(kind);
+function chainText(chain: CallChain): string {
+    return [
+        chain.entry.identification,
+        chain.entry.service,
+        chain.entry.file,
+        chain.entry.protocol,
+        ...chain.steps.flatMap((step) => [
+            step.technology,
+            step.identification,
+            step.file,
+            step.data_model?.name ?? "",
+        ]),
+    ]
+        .join(" ")
+        .toLowerCase();
 }
 
-function flowText(flow: ApiFlow): string {
-  return [
-    flow.input.operation,
-    flow.input.handler.symbol,
-    flow.input.handler.file,
-    flow.output.callee,
-    flow.output.kind,
-    ...flow.output.urls,
-    ...(flow.output.targets ?? []),
-    ...flow.path.map((step) => step.symbol),
-  ]
-    .join(" ")
-    .toLowerCase();
-}
-
-interface FlowGroup {
-  operation: string;
-  service: string;
-  handler: ApiFlow["input"]["handler"];
-  chains: ApiFlow[];
-  systems: Set<string>;
-}
-
-function groupFlows(flows: ApiFlow[]): FlowGroup[] {
-  const groups = new Map<string, FlowGroup>();
-  for (const flow of flows) {
-    const group = groups.get(flow.input.operation) ?? {
-      operation: flow.input.operation,
-      service: flow.input.service ?? "",
-      handler: flow.input.handler,
-      chains: [],
-      systems: new Set<string>(),
-    };
-    group.chains.push(flow);
-    group.systems.add(systemKey(flow));
-    groups.set(flow.input.operation, group);
-  }
-  return [...groups.values()];
-}
-
-function ChainTable({ flows }: { flows: ApiFlow[] }) {
-  return (
-    <div className="table-wrap">
-      <table className="table flow-chain-table">
-        <thead>
-          <tr>
-            <th>Цепочка вызовов</th>
-            <th>Внешний вызов</th>
-            <th>Endpoint / target</th>
-            <th>Confidence</th>
-            <th>Источник</th>
-          </tr>
-        </thead>
-        <tbody>
-          {flows.map((flow, index) => (
-            <tr key={`${flow.output.file}-${flow.output.line}-${index}`}>
-              <td>
-                <div className="flow-path">
-                  {flow.path.map((step) => step.symbol).join(" → ")}
-                </div>
-                <div className="flow-meta">
-                  {flow.path.map((step) => (
-                    <div key={`${step.file}:${step.line}`} title={step.file}>
-                      {basename(step.file)}:{step.line}
-                    </div>
-                  ))}
-                </div>
-              </td>
-              <td>
-                <code>{flow.output.callee}</code>
-                <div className="flow-meta">{kindLabel(flow.output.kind)}</div>
-              </td>
-              <td>
-                {[...flow.output.urls, ...(flow.output.targets ?? [])]
-                  .filter((value, position, values) => values.indexOf(value) === position)
-                  .slice(0, 4)
-                  .map((value) => (
-                    <div key={value} className="flow-url">
-                      {value}
-                    </div>
-                  ))}
-                {flow.output.urls.length === 0 &&
-                  (flow.output.targets ?? []).length === 0 && (
-                    <span className="muted">target не разрешён</span>
-                  )}
-              </td>
-              <td>
-                {Math.round(flow.confidence * 100)}%
-                <div className="flow-meta">{flow.status}</div>
-              </td>
-              <td>
-                <span title={flow.output.file}>
-                  {basename(flow.output.file)}:{flow.output.line}
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+function technologiesOf(chain: CallChain): string[] {
+    return [...new Set(chain.steps.map((step) => step.technology))];
 }
 
 export function ApiFlowsPanel({
     flows,
     links = [],
+    chains = [],
     onOpenEntity,
 }: {
     flows: ApiFlow[];
     links?: DataModelLink[];
+    chains?: CallChain[];
     onOpenEntity?: (key: string) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [service, setService] = useState("");
-  const [kind, setKind] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({
-    key: "service",
-    direction: "asc",
-  });
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [selectedOperation, setSelectedOperation] = useState<string | null>(null);
-  const [chainView, setChainView] = useState<"table" | "sequence">("table");
+    const [query, setQuery] = useState("");
+    const [service, setService] = useState("");
+    const [technology, setTechnology] = useState("");
+    const [sort, setSort] = useState<Sort>({ key: "service", direction: "asc" });
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(20);
+    const [selectedIdentification, setSelectedIdentification] = useState<string | null>(null);
+    const [chainView, setChainView] = useState<"table" | "sequence">("table");
 
-  const groups = useMemo(() => groupFlows(flows), [flows]);
-  const services = useMemo(
-    () =>
-      [...new Set(flows.map((flow) => flow.input.service).filter(Boolean))].sort((a, b) =>
-        String(a).localeCompare(String(b), "ru", { sensitivity: "base" }),
-      ),
-    [flows],
-  );
-  const kinds = useMemo(
-    () => [...new Set(flows.map((flow) => flow.output.kind))].sort(),
-    [flows],
-  );
-
-  const filteredGroups = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return groups
-      .map((group) => {
-        const chains = group.chains.filter((flow) => {
-          if (service && flow.input.service !== service) {
-            return false;
-          }
-          if (kind && flow.output.kind !== kind) {
-            return false;
-          }
-          return !needle || flowText(flow).includes(needle);
-        });
-        return {
-          ...group,
-          service: chains[0]?.input.service ?? group.service,
-          chains,
-          systems: new Set(chains.map(systemKey)),
-        };
-      })
-      .filter((group) => group.chains.length > 0);
-  }, [groups, service, kind, query]);
-
-  const sortedGroups = useMemo(() => {
-    return [...filteredGroups].sort((left, right) => {
-      let result: number;
-      if (sort.key === "chains") {
-        result = left.chains.length - right.chains.length;
-      } else if (sort.key === "systems") {
-        result = left.systems.size - right.systems.size;
-      } else if (sort.key === "service") {
-        result = left.service.localeCompare(right.service, "ru", {
-          sensitivity: "base",
-        });
-      } else {
-        result = left.operation.localeCompare(right.operation, "ru", {
-          numeric: true,
-          sensitivity: "base",
-        });
-      }
-      return sort.direction === "asc" ? result : -result;
-    });
-  }, [filteredGroups, sort]);
-
-  const totalPages = Math.max(1, Math.ceil(sortedGroups.length / pageSize));
-  const pageGroups = sortedGroups.slice((page - 1) * pageSize, page * pageSize);
-
-  useEffect(() => {
-    setPage((current) => Math.min(current, totalPages));
-  }, [totalPages]);
-
-  const selectedChains = useMemo(
-    () =>
-      selectedOperation
-        ? flows.filter((flow) => flow.input.operation === selectedOperation)
-        : [],
-    [flows, selectedOperation],
-  );
-
-  function toggleSort(key: SortKey) {
-    setSort((current) =>
-      current.key === key
-        ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
-        : { key, direction: "asc" },
+    const effectiveChains = useMemo(
+        () => (chains.length > 0 ? chains : deriveChains(flows)),
+        [chains, flows],
     );
-    setPage(1);
-  }
 
-  function SortHeader({ column, label }: { column: SortKey; label: string }) {
-    const active = sort.key === column;
-    return (
-      <th
-        aria-sort={
-          active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"
-        }
-      >
-        <button className="sort-button" onClick={() => toggleSort(column)}>
-          {label}
-          <span className={active ? "sort-arrow active" : "sort-arrow"}>
-            {active ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}
-          </span>
-        </button>
-      </th>
+    const services = useMemo(
+        () =>
+            [...new Set(effectiveChains.map((chain) => chain.entry.service).filter(Boolean) as string[])]
+                .sort((a, b) => a.localeCompare(b, "ru", { sensitivity: "base" })),
+        [effectiveChains],
     );
-  }
-
-  if (selectedOperation) {
-    const operationChains = selectedChains;
-    const systems = new Set(operationChains.map(systemKey));
-    const handler = operationChains[0]?.input.handler;
-    const link = links.find(
-        (item) => normalizeOperation(item.operation) === normalizeOperation(selectedOperation),
+    const technologies = useMemo(
+        () =>
+            [...new Set(effectiveChains.flatMap(technologiesOf))].sort((a, b) =>
+                technologyLabel(a).localeCompare(technologyLabel(b), "ru"),
+            ),
+        [effectiveChains],
     );
-    return (
-      <div className="stack">
-        <nav className="breadcrumbs" aria-label="Хлебные крошки">
-          <button className="crumb-link" onClick={() => setSelectedOperation(null)}>
-            API-потоки
-          </button>
-          <span className="crumb-sep">/</span>
-          <span>{selectedOperation}</span>
-        </nav>
 
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>{selectedOperation}</h2>
-              {handler && (
-                <p className="muted">
-                  {handler.symbol} · {basename(handler.file)}:{handler.line}
-                </p>
-              )}
-            </div>
-            <div className="flow-detail-stats">
-              <span className="badge">{operationChains.length} цепочек</span>
-              <span className="badge">{systems.size} систем</span>
-            </div>
-          </div>
-          <div className="view-toggle">
-            <button
-              className={chainView === "table" ? "button small" : "button ghost small"}
-              onClick={() => setChainView("table")}
-            >
-              Таблица
-            </button>
-            <button
-              className={chainView === "sequence" ? "button small" : "button ghost small"}
-              onClick={() => setChainView("sequence")}
-            >
-              Sequence
-            </button>
-          </div>
-          {chainView === "sequence" ? (
-            <SequenceDiagram flows={operationChains} />
-          ) : (
-            <ChainTable flows={operationChains} />
-          )}
-          {link && onOpenEntity && (
-            <div className="flow-detail-stats">
-              {link.request && (
-                <button
-                  className="crumb-link"
-                  onClick={() =>
-                    onOpenEntity(`${link.source}:${String(link.request).replace(/^\[/, '').replace(/\]$/, '')}`)
-                  }
-                >
-                  Request: {link.request}
+    const filteredChains = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return effectiveChains.filter((chain) => {
+            if (service && chain.entry.service !== service) return false;
+            if (technology && !technologiesOf(chain).includes(technology)) return false;
+            return !needle || chainText(chain).includes(needle);
+        });
+    }, [effectiveChains, service, technology, query]);
+
+    const sortedChains = useMemo(() => {
+        const sorted = [...filteredChains].sort((left, right) => {
+            let result: number;
+            if (sort.key === "steps") {
+                result = left.steps.length - right.steps.length;
+            } else if (sort.key === "identification") {
+                result = left.entry.identification.localeCompare(right.entry.identification, "ru", {
+                    numeric: true,
+                    sensitivity: "base",
+                });
+            } else {
+                result = (left.entry.service ?? "").localeCompare(right.entry.service ?? "", "ru", {
+                    sensitivity: "base",
+                });
+            }
+            return sort.direction === "asc" ? result : -result;
+        });
+        return sorted;
+    }, [filteredChains, sort]);
+
+    const totalPages = Math.max(1, Math.ceil(sortedChains.length / pageSize));
+    const pageChains = sortedChains.slice((page - 1) * pageSize, page * pageSize);
+
+    useEffect(() => {
+        setPage((current) => Math.min(current, totalPages));
+    }, [totalPages]);
+
+    function toggleSort(key: SortKey) {
+        setSort((current) =>
+            current.key === key
+                ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
+                : { key, direction: "asc" },
+        );
+        setPage(1);
+    }
+
+    function SortHeader({ column, label }: { column: SortKey; label: string }) {
+        const active = sort.key === column;
+        return (
+            <th aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
+                <button className="sort-button" onClick={() => toggleSort(column)}>
+                    {label}
+                    <span className={active ? "sort-arrow active" : "sort-arrow"}>
+                        {active ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}
+                    </span>
                 </button>
-              )}
-              {link.response && (
-                <button
-                  className="crumb-link"
-                  onClick={() =>
-                    onOpenEntity(`${link.source}:${String(link.response).replace(/^\[/, '').replace(/\]$/, '')}`)
-                  }
-                >
-                  Response: {link.response}
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
-    );
-  }
+            </th>
+        );
+    }
 
-  return (
-    <div className="stack">
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>API-потоки</h2>
-            <p className="muted">
-              Сгруппировано по входной операции. Нажмите на строку, чтобы открыть
-              цепочки вызовов: HTTP, PostgreSQL, Redis, S3, RabbitMQ, Kafka и др.
-            </p>
-          </div>
-          <span className="badge">{groups.length}</span>
-        </div>
+    if (selectedIdentification) {
+        const chain =
+            effectiveChains.find((item) => item.entry.identification === selectedIdentification) ??
+            null;
+        const link = links.find(
+            (item) =>
+                normalizeOperation(item.operation) === normalizeOperation(selectedIdentification),
+        );
+        return (
+            <div className="stack">
+                <nav className="breadcrumbs" aria-label="Хлебные крошки">
+                    <button className="crumb-link" onClick={() => setSelectedIdentification(null)}>
+                        API-потоки
+                    </button>
+                    <span className="crumb-sep">/</span>
+                    <span>{selectedIdentification}</span>
+                </nav>
 
-        <div className="toolbar flow-toolbar">
-          <input
-            className="input search"
-            placeholder="Поиск по операции, handler, вызову, URL…"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(1);
-            }}
-          />
-          <select
-            className="input select"
-            value={service}
-            onChange={(event) => {
-              setService(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">Все сервисы</option>
-            {services.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input select"
-            value={kind}
-            onChange={(event) => {
-              setKind(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">Все внешние системы</option>
-            {kinds.map((item) => (
-              <option key={item} value={item}>
-                {kindLabel(item)}
-              </option>
-            ))}
-          </select>
-          <select
-            className="input select"
-            value={pageSize}
-            onChange={(event) => {
-              setPageSize(Number(event.target.value));
-              setPage(1);
-            }}
-          >
-            {PAGE_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {size} на странице
-              </option>
-            ))}
-          </select>
-          <span className="muted api-counter">
-            {filteredGroups.length} операций ·{" "}
-            {filteredGroups.reduce((sum, group) => sum + group.chains.length, 0)} цепочек
-          </span>
-        </div>
-
-        <div className="table-wrap">
-          <table className="table flow-group-table">
-            <thead>
-              <tr>
-                <SortHeader column="service" label="Сервис" />
-                <SortHeader column="operation" label="Входная операция" />
-                <SortHeader column="chains" label="Цепочек вызовов" />
-                <SortHeader column="systems" label="Систем" />
-                <th>Модель данных</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageGroups.map((group) => (
-                <tr
-                  key={group.operation}
-                  className="flow-group-row"
-                  tabIndex={0}
-                  role="button"
-                  onClick={() => setSelectedOperation(group.operation)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setSelectedOperation(group.operation);
-                    }
-                  }}
-                >
-                  <td>
-                    {group.service ? (
-                      <strong>{group.service}</strong>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                  <td>
-                    <strong>{group.operation}</strong>
-                    <div className="flow-meta">
-                      {group.handler.symbol} ·{" "}
-                      <span title={group.handler.file}>
-                        {basename(group.handler.file)}:{group.handler.line}
-                      </span>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="flow-count">{group.chains.length}</span>
-                  </td>
-                  <td>
-                    <span className="flow-count">{group.systems.size}</span>
-                    <div className="flow-meta">
-                      {[...group.systems].slice(0, 3).map(systemLabel).join(", ")}
-                      {group.systems.size > 3 ? " +" : ""}
-                    </div>
-                  </td>
-                  <td>
-                    {(() => {
-                      const link = links.find(
-                          (item) => normalizeOperation(item.operation) === normalizeOperation(group.operation),
-                      );
-                      if (!link) {
-                        return <span className="muted">—</span>;
-                      }
-                      return (
-                        <div className="flow-meta">
-                          {link.request && (
-                            <button
-                              className="crumb-link"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenEntity?.(`${link.source}:${refName(link.request)}`);
-                              }}
-                            >
-                              req: {link.request}
-                            </button>
-                          )}
-                          {link.response && (
-                            <button
-                              className="crumb-link"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenEntity?.(`${link.source}:${refName(link.response)}`);
-                              }}
-                            >
-                              resp: {link.response}
-                            </button>
-                          )}
+                {chain === null ? (
+                    <p className="muted">Цепочка не найдена для выбранной операции.</p>
+                ) : (
+                    <section className="panel">
+                        <div className="panel-head">
+                            <div>
+                                <h2>{chain.entry.identification}</h2>
+                                <p className="muted">
+                                    {chain.entry.service ?? "—"} ·{" "}
+                                    {basename(chain.entry.file)}:{chain.entry.line ?? "—"}
+                                </p>
+                            </div>
                         </div>
-                      );
-                    })()}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
 
-        {sortedGroups.length === 0 && (
-          <p className="muted flow-empty">Ничего не найдено.</p>
-        )}
+                        <div className="chain-entry">
+                            <div>
+                                <span>Протокол</span>
+                                <Badge variant="neutral">{protocolLabel(chain.entry.protocol)}</Badge>
+                            </div>
+                            <div>
+                                <span>Идентификация</span>
+                                <code>{chain.entry.identification}</code>
+                            </div>
+                            <div>
+                                <span>Исходник</span>
+                                <code title={chain.entry.file ?? ""}>
+                                    {basename(chain.entry.file)}:{chain.entry.line ?? "—"}
+                                </code>
+                            </div>
+                        </div>
 
-        <div className="pagination">
-          <span className="muted">
-            {sortedGroups.length > 0
-              ? `Показано ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedGroups.length)} из ${sortedGroups.length}`
-              : "Нет операций"}
-          </span>
-          <div className="pagination-controls">
-            <button
-              className="button ghost small"
-              disabled={page <= 1}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
-            >
-              ←
-            </button>
-            {pageNumbers(page, totalPages).map((value, index) =>
-              value === "…" ? (
-                <span key={`gap-${index}`} className="muted">
-                  …
-                </span>
-              ) : (
-                <button
-                  key={value}
-                  className={value === page ? "button small" : "button ghost small"}
-                  onClick={() => setPage(value)}
-                >
-                  {value}
-                </button>
-              ),
-            )}
-            <button
-              className="button ghost small"
-              disabled={page >= totalPages}
-              onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-            >
-              →
-            </button>
-          </div>
+                        <div className="view-toggle">
+                            <button
+                                className={chainView === "table" ? "button small" : "button ghost small"}
+                                onClick={() => setChainView("table")}
+                            >
+                                Таблица
+                            </button>
+                            <button
+                                className={chainView === "sequence" ? "button small" : "button ghost small"}
+                                onClick={() => setChainView("sequence")}
+                            >
+                                Sequence
+                            </button>
+                        </div>
+
+                        {chainView === "sequence" ? (
+                            <SequenceDiagram chain={chain} />
+                        ) : (
+                            <div className="table-wrap">
+                                <table className="table chain-steps-table">
+                                    <thead>
+                                        <tr>
+                                            <th>№</th>
+                                            <th>Технология</th>
+                                            <th>Идентификация</th>
+                                            <th>Модель данных</th>
+                                            <th>Код</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {chain.steps.map((step) => (
+                                            <tr key={step.number}>
+                                                <td>
+                                                    <span className="flow-count">{step.number}</span>
+                                                </td>
+                                                <td>
+                                                    <Badge variant="neutral">
+                                                        {technologyLabel(step.technology)}
+                                                    </Badge>
+                                                </td>
+                                                <td>
+                                                    <code>{step.identification}</code>
+                                                </td>
+                                                <td>
+                                                    {step.data_model ? (
+                                                        <button
+                                                            className="crumb-link"
+                                                            onClick={() =>
+                                                                onOpenEntity?.(
+                                                                    `${step.data_model!.source}:${step.data_model!.name}`,
+                                                                )
+                                                            }
+                                                        >
+                                                            {step.data_model.name}
+                                                        </button>
+                                                    ) : (
+                                                        "—"
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    <span title={step.file}>
+                                                        {basename(step.file)}:{step.line}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {chain.steps.length === 0 && (
+                                            <tr>
+                                                <td colSpan={5} className="empty-state">
+                                                    Внешние вызовы не найдены.
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+
+                        {link && onOpenEntity && (link.request || link.response) && (
+                            <div className="flow-detail-stats">
+                                {link.request && (
+                                    <button
+                                        className="crumb-link"
+                                        onClick={() =>
+                                            onOpenEntity(
+                                                `${link.source}:${String(link.request).replace(/^\[/, "").replace(/\]$/, "")}`,
+                                            )
+                                        }
+                                    >
+                                        Request: {link.request}
+                                    </button>
+                                )}
+                                {link.response && (
+                                    <button
+                                        className="crumb-link"
+                                        onClick={() =>
+                                            onOpenEntity(
+                                                `${link.source}:${String(link.response).replace(/^\[/, "").replace(/\]$/, "")}`,
+                                            )
+                                        }
+                                    >
+                                        Response: {link.response}
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                    </section>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <div className="stack">
+            <section className="panel">
+                <div className="panel-head">
+                    <div>
+                        <h2>Цепочки вызовов</h2>
+                        <p className="muted">
+                            Входная точка (протокол, идентификация, исходник) и упорядоченные внешние
+                            вызовы. Нажмите на строку, чтобы открыть шаги цепочки.
+                        </p>
+                    </div>
+                    <span className="badge">{effectiveChains.length}</span>
+                </div>
+
+                <div className="toolbar flow-toolbar">
+                    <input
+                        className="input search"
+                        placeholder="Поиск по endpoint, очереди, вызову, модели…"
+                        value={query}
+                        onChange={(event) => {
+                            setQuery(event.target.value);
+                            setPage(1);
+                        }}
+                    />
+                    <select
+                        className="input select"
+                        value={service}
+                        onChange={(event) => {
+                            setService(event.target.value);
+                            setPage(1);
+                        }}
+                    >
+                        <option value="">Все сервисы</option>
+                        {services.map((item) => (
+                            <option key={item} value={item}>
+                                {item}
+                            </option>
+                        ))}
+                    </select>
+                    <select
+                        className="input select"
+                        value={technology}
+                        onChange={(event) => {
+                            setTechnology(event.target.value);
+                            setPage(1);
+                        }}
+                    >
+                        <option value="">Все технологии</option>
+                        {technologies.map((item) => (
+                            <option key={item} value={item}>
+                                {technologyLabel(item)}
+                            </option>
+                        ))}
+                    </select>
+                    <select
+                        className="input select"
+                        value={pageSize}
+                        onChange={(event) => {
+                            setPageSize(Number(event.target.value));
+                            setPage(1);
+                        }}
+                    >
+                        {PAGE_SIZES.map((size) => (
+                            <option key={size} value={size}>
+                                {size} на странице
+                            </option>
+                        ))}
+                    </select>
+                    <span className="muted api-counter">
+                        {filteredChains.length} цепочек ·{" "}
+                        {filteredChains.reduce((sum, chain) => sum + chain.steps.length, 0)} шагов
+                    </span>
+                </div>
+
+                <div className="table-wrap">
+                    <table className="table flow-group-table">
+                        <thead>
+                            <tr>
+                                <th>Протокол</th>
+                                <SortHeader column="identification" label="Идентификация" />
+                                <SortHeader column="steps" label="Шагов" />
+                                <th>Технологии</th>
+                                <SortHeader column="service" label="Сервис" />
+                                <th>Исходник</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {pageChains.map((chain) => (
+                                <tr
+                                    key={chain.entry.identification}
+                                    className="flow-group-row"
+                                    tabIndex={0}
+                                    role="button"
+                                    onClick={() => setSelectedIdentification(chain.entry.identification)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Enter" || event.key === " ") {
+                                            event.preventDefault();
+                                            setSelectedIdentification(chain.entry.identification);
+                                        }
+                                    }}
+                                >
+                                    <td>
+                                        <Badge variant="neutral">
+                                            {protocolLabel(chain.entry.protocol)}
+                                        </Badge>
+                                    </td>
+                                    <td>
+                                        <strong>{chain.entry.identification}</strong>
+                                        <div className="flow-meta">входная точка провайдера</div>
+                                    </td>
+                                    <td>
+                                        <span className="flow-count">{chain.steps.length}</span>
+                                    </td>
+                                    <td>
+                                        <div className="flow-meta">
+                                            {technologiesOf(chain)
+                                                .slice(0, 4)
+                                                .map((item) => technologyLabel(item))
+                                                .join(", ")}
+                                            {technologiesOf(chain).length > 4 ? " +" : ""}
+                                        </div>
+                                    </td>
+                                    <td>{chain.entry.service ?? <span className="muted">—</span>}</td>
+                                    <td>
+                                        <span title={chain.entry.file ?? ""}>
+                                            {basename(chain.entry.file)}:{chain.entry.line ?? "—"}
+                                        </span>
+                                    </td>
+                                </tr>
+                            ))}
+                            {pageChains.length === 0 && (
+                                <tr>
+                                    <td colSpan={6} className="empty-state">
+                                        Цепочки не найдены.
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div className="pagination">
+                    <span className="muted">
+                        {sortedChains.length > 0
+                            ? `Показано ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedChains.length)} из ${sortedChains.length}`
+                            : "Нет цепочек"}
+                    </span>
+                    <div className="pagination-controls">
+                        <button
+                            className="button ghost small"
+                            disabled={page <= 1}
+                            onClick={() => setPage((value) => Math.max(1, value - 1))}
+                        >
+                            ←
+                        </button>
+                        {pageNumbers(page, totalPages).map((value, index) =>
+                            value === "…" ? (
+                                <span key={`gap-${index}`} className="muted">
+                                    …
+                                </span>
+                            ) : (
+                                <button
+                                    key={value}
+                                    className={value === page ? "button small" : "button ghost small"}
+                                    onClick={() => setPage(value)}
+                                >
+                                    {value}
+                                </button>
+                            ),
+                        )}
+                        <button
+                            className="button ghost small"
+                            disabled={page >= totalPages}
+                            onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+                        >
+                            →
+                        </button>
+                    </div>
+                </div>
+            </section>
         </div>
-      </section>
-    </div>
-  );
+    );
 }

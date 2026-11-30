@@ -1,18 +1,6 @@
 import { useMemo } from 'react';
 
-import type { ApiFlow } from 'types';
-
-const KIND_LABEL: Record<string, string> = {
-    database: 'БД',
-    postgresql: 'PostgreSQL',
-    redis: 'Redis',
-    http: 'HTTP',
-    https: 'HTTPS',
-    rabbitmq: 'RabbitMQ',
-    kafka: 'Kafka',
-    s3: 'S3',
-    s3_bucket: 'S3',
-};
+import type { CallChain } from 'types';
 
 const COL = 210;
 const HEAD = 34;
@@ -20,41 +8,37 @@ const GAP = 54;
 const TOP = 64;
 const PAD = 24;
 
-function kindLabel(kind: string): string {
-    return KIND_LABEL[kind] ?? kind;
-}
-
 function short(text: string, max = 44): string {
     const value = text.replace(/\s+/g, ' ').trim();
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-export function SequenceDiagram({ flows }: { flows: ApiFlow[] }) {
+export function SequenceDiagram({ chain }: { chain: CallChain }) {
     const data = useMemo(() => {
-        const service = flows[0]?.input.service || flows[0]?.input.handler?.symbol || 'Сервис';
-        const externals = [...new Set(flows.map((flow) => flow.output.kind))];
+        const service = chain.entry.service || 'Сервис';
+        const externals = [...new Set(chain.steps.map((step) => step.technology))];
         const participants = [
             { id: 'client', label: 'Клиент', kind: 'actor' },
             { id: 'service', label: service, kind: 'service' },
-            ...externals.map((kind) => ({ id: kind, label: kindLabel(kind), kind: 'external' })),
+            ...externals.map((tech) => ({ id: tech, label: tech, kind: 'external' })),
         ];
-        const index = new Map(participants.map((p, i) => [p.id, i]));
+        const index = new Map(participants.map((participant, i) => [participant.id, i]));
         const messages = [
             {
                 from: 'client',
                 to: 'service',
-                label: flows[0]?.input.operation || '',
+                label: `${chain.entry.protocol}: ${chain.entry.identification}`,
                 type: 'request',
             },
-            ...flows.map((flow) => ({
+            ...chain.steps.map((step) => ({
                 from: 'service',
-                to: flow.output.kind,
-                label: flow.output.callee || flow.output.kind,
+                to: step.technology,
+                label: `${step.number}. ${step.identification}`,
                 type: 'call',
             })),
         ];
         return { participants, messages, index };
-    }, [flows]);
+    }, [chain]);
 
     const count = data.participants.length;
     const width = PAD * 2 + count * COL;

@@ -11,6 +11,8 @@
 - [ADR-0024: call graph handler → outbound](adr/0024-outbound-callgraph.md)
 - [ADR-0025: не-HTTP внешние вызовы](adr/0025-external-services-flow.md)
 - [ADR-0026: C++/POCO в API-flow](adr/0026-poco-cpp.md)
+- [ADR-0029: анализ модели данных](adr/0029-data-model-analysis.md)
+- [ADR-0030: цепочки вызовов](adr/0030-call-chains.md)
 - [План API-flow](plan/api-flow-analysis.md)
 
 ---
@@ -114,15 +116,22 @@ API-flow базируется на **Tree-sitter** (syntax-index + call graph). 
 | [`index.py`](../backend/src/archdiscovery/analyzer/syntax/index.py) | syntax-index: imports/классы/методы/аннотации/вызовы/типы |
 | [`routes.py`](../backend/src/archdiscovery/analyzer/syntax/routes.py) | HTTP-handler'ы и MQ-консьюмеры (стартовые точки) |
 | [`callgraph.py`](../backend/src/archdiscovery/analyzer/syntax/callgraph.py) | BFS по call graph + классификация внешнего вызова |
+| [`datamodel.py`](../backend/src/archdiscovery/analyzer/syntax/datamodel.py) | S2: модель данных из AST |
+| [`shape.py`](../backend/src/archdiscovery/analyzer/syntax/shape.py) | S3: inline-shape из сериализации |
+| [`link.py`](../backend/src/archdiscovery/analyzer/syntax/link.py) | S2-линки handler → request/response DTO |
 | [`analyze.py`](../backend/src/archdiscovery/analyzer/syntax/analyze.py) | сборка artifact `syntax` |
 
 Плюс:
 
 - [`pipeline/report.py`](../backend/src/archdiscovery/pipeline/report.py) — `api_flows`
   в отчёте + `input.service`;
+- [`pipeline/schema_datamodel.py`](../backend/src/archdiscovery/pipeline/schema_datamodel.py) —
+  S1-модели и линки из OpenAPI/gRPC/GraphQL;
+- [`pipeline/chains.py`](../backend/src/archdiscovery/pipeline/chains.py) — структурированные
+  цепочки (entry + шаги);
 - [`services/report.py`](../backend/src/archdiscovery/services/report.py) — ленивая
   подстановка для старых снапшотов;
-- [`web/src/components/ApiFlowsPanel.tsx`](../web/src/components/ApiFlowsPanel.tsx) — UI.
+- [`web/src/features/scan/components/ApiFlowsPanel.tsx`](../web/src/features/scan/components/ApiFlowsPanel.tsx) — UI.
 
 ---
 
@@ -390,6 +399,40 @@ HTTP. `kind = "http"`.
 
 ---
 
+## 8.1. Модель данных и цепочки (chains)
+
+Поверх `outbound_calls` и модели данных строятся два артефакта:
+
+- **`data_models`** — сущности данных трёх слоёв (S1 схемы, S2 AST, S3 inline-shape),
+  см. [ADR-0029](adr/0029-data-model-analysis.md). В отчёт попадают **только** сущности,
+  связанные с операциями (S1/S2-линки), несвязанные отбрасываются.
+- **`chains`** — структурированная цепочка ([ADR-0030](adr/0030-call-chains.md)):
+
+```json
+{
+  "entry": {
+    "protocol": "rest",
+    "identification": "POST /api/v1/graph/{}",
+    "file": "...", "line": 42, "service": "graph-service"
+  },
+  "steps": [
+    {"number": 1, "technology": "postgresql", "identification": "SELECT id FROM graph",
+     "data_model": {"name": "Graph", "source": "ast"}, "file": "...", "line": 57}
+  ]
+}
+```
+
+- `entry.protocol` — `rest`/`grpc`/`soap`/`rabbit`/`kafka` (из `input.source`);
+- `entry.identification` — endpoint / имя очереди / имя топика;
+- `steps[].technology` — `rest`/`grpc`/`soap`/`rabbit`/`kafka`/`postgresql`/`mysql`/`mongodb`/
+  `redis`/`clickhouse`/`neo4j`/`s3`/`database`;
+- `steps[].identification` — `url` → SQL (для БД) / ключ (Redis) / топик (MQ) → `callee`;
+  произвольные string-аргументы (`id`, `name`, имена коллекций) идентификацией не считаются;
+- `steps[].data_model` — ссылка `{name, source}` или `null` (эвристика по имени/таблице).
+
+Цепочки строятся в `pipeline/chains.py::build_call_chains(api_flows, data_models)`:
+группировка по `input.operation`, сортировка шагов по `(file, line)`, нумерация.
+
 ## 9. Куда попадает результат
 
 1. `analyzer.syntax` пишет `syntax.json`:
@@ -404,20 +447,24 @@ HTTP. `kind = "http"`.
 }
 ```
 
-2. Пайплайн сохраняет artifact `syntax` в `run_artifacts`.
-3. `build_report` кладёт `outbound_calls` в `api_flows` и проставляет `input.service`.
+2. Пайплайн сохраняет artifact `syntax` в `run_artifacts`
+   (`outbound_calls`, `data_models`, `handler_links`, `stats`, `errors`).
+3. `build_report` кладёт `outbound_calls` в `api_flows`, проставляет `input.service`,
+   сливает S1/S2-линки, фильтрует `data_models` и строит `chains`.
 4. Для старых запусков `get_run_report` лениво добавляет `api_flows` и обновляет снапшот.
 5. Endpoints:
 
 ```text
-GET /api/runs/{id}/report          → api_flows (в отчёте)
+GET /api/runs/{id}/report          → api_flows, data_models, data_model_links, chains
 GET /api/runs/{id}/handlers        → handlers
 GET /api/runs/{id}/outbound-calls  → outbound_calls
 ```
 
-6. UI (`ApiFlowsPanel`) группирует по `input.operation`, показывает цепочки/системы,
-   фильтры по тексту/сервису/внешней системе, сортировку и пагинацию; клик по строке
-   открывает детальный экран.
+6. UI (`ApiFlowsPanel`) показывает список цепочек по входной точке (протокол,
+   идентификация, число шагов, технологии, сервис, исходник), фильтры по тексту/сервису/
+   технологии, сортировку и пагинацию; детальный экран показывает шаги
+   (№ / технология / идентификация / модель данных / код) и переключатель
+   **Таблица / UML sequence diagram**.
 
 ---
 
@@ -506,6 +553,15 @@ GET /orders/{}
    другую эвристику в `build_consumers`).
 2. Убедиться, что `input.source`/`operation` формируются корректно.
 
+### 11.3a. Модель данных и линковка
+
+1. Новый язык → добавить экстрактор в `datamodel.py` (S2) и/или `shape.py` (S3) и
+   зарегистрировать в `_EXTRACTORS`.
+2. Новый источник схем → `pipeline/schema_datamodel.py` (S1: `_openapi_models`,
+   `_grpc_models`, `_graphql_models`).
+3. Линковку handler → DTO добавлять в `link.py::_DTO_EXTRACTORS`.
+4. Цепочки — `pipeline/chains.py` (маппинг `TECHNOLOGY_BY_KIND`, протоколы).
+
 ### 11.4. Добавить HTTP-клиент или внешнюю систему
 
 Все маркеры вынесены в [profiles.yaml](../backend/src/archdiscovery/analyzer/syntax/profiles.yaml),
@@ -533,7 +589,10 @@ GET /orders/{}
 - `database` может означать любой SQL-репозиторий;
 - возможны ложные срабатывания на похожих именах (эвристики);
 - C++ — только POCO `dispatch`; Go/C#-консьюмеры и Kotlin не покрыты;
-- нет runtime-трафика, DI-прокси и reflection.
+- нет runtime-трафика, DI-прокси и reflection;
+- привязка модели данных к шагам цепочки — эвристика (имя/таблица), не вывод типов;
+- **связанные** модели (в отчёте) зависят от полноты S1/S2-линков: модель без линка
+  в отчёт не попадает.
 
 ---
 
@@ -553,6 +612,12 @@ curl -s "$API/api/runs/$RUN_ID/outbound-calls" | jq '.stats, .calls[0]'
 
 # отчёт
 curl -s "$API/api/runs/$RUN_ID/report" | jq '.api_flows | length'
+
+# модель данных (только связанные) и линки
+curl -s "$API/api/runs/$RUN_ID/report" | jq '{models: (.data_models|length), links: (.data_model_links|length)}'
+
+# структурированные цепочки
+curl -s "$API/api/runs/$RUN_ID/report" | jq '.chains[0]'
 ```
 
 Если внешний вызов не найден:

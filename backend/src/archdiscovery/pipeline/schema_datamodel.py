@@ -149,8 +149,8 @@ def _body_ref(body: Any) -> str | None:
 def _response_ref(responses: Any) -> str | None:
     if not isinstance(responses, dict):
         return None
-    for status in sorted(responses):
-        if not status.startswith("2"):
+    for status in sorted(responses, key=str):
+        if not str(status).startswith("2"):
             continue
         ref = _body_ref(responses[status])
         if ref:

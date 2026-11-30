@@ -54,6 +54,7 @@ def get_run_report(session: Session, run_id: Any) -> dict[str, Any]:
         merged = merge_into_report(report, handlers, service_name)
         merged["api_flows"] = attach_flow_services(api_flows, merged.get("api", []))
         merged.setdefault("data_models", data_models)
+        merged.setdefault("chains", [])
         if merged != snapshot.report:
             snapshot.report = merged
             session.commit()

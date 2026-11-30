@@ -232,3 +232,51 @@ def test_data_model_links_from_openapi_and_grpc() -> None:
             "source": "grpc",
         },
     ]
+
+
+def test_openapi_links_handle_int_response_status() -> None:
+    from archdiscovery.pipeline.schema_datamodel import extract_data_model_links
+
+    links = extract_data_model_links(
+        [
+            {
+                "kind": "openapi",
+                "name": "openapi.yaml",
+                "spec": {
+                    "paths": {
+                        "/auth": {
+                            "post": {
+                                "requestBody": {
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {
+                                                "$ref": "#/components/schemas/AuthCredentials"
+                                            }
+                                        }
+                                    }
+                                },
+                                "responses": {
+                                    200: {
+                                        "content": {
+                                            "application/json": {
+                                                "schema": {"$ref": "#/components/schemas/AuthToken"}
+                                            }
+                                        }
+                                    },
+                                    400: {"description": "bad"},
+                                },
+                            }
+                        }
+                    }
+                },
+            }
+        ]
+    )
+    assert links == [
+        {
+            "operation": "POST /auth",
+            "request": "AuthCredentials",
+            "response": "AuthToken",
+            "source": "openapi",
+        }
+    ]

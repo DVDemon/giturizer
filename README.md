@@ -16,6 +16,8 @@
 извлечение API (OpenAPI/gRPC/GraphQL/аннотации) и deployment (compose/Dockerfile/k8s/Helm/ArgoCD/
 GitLab CI) с версиями технологий, единый JSON-отчёт, C4 Graphviz, API-каталог,
 пагинация/прогресс запусков и веб-интерфейс.
+Добавлены **анализ модели данных** (S1 схемы + S2 AST + S3 inline-shape, только связанные
+с операциями сущности) и **структурированные цепочки вызовов** (entry + шаги, UML sequence diagram).
 Добавлены хардненинг (cap_drop/no-new-privileges, unprivileged nginx, шифрование токенов,
 очистка клонов) и runbook.
 
@@ -44,7 +46,7 @@ make smoke
 - **Сканирование** — детали выбранного проекта: проект, статус, текущий этап,
   прогресс-бар, длительность, счётчики технологий/сервисов/API. Для активного
   запуска данные обновляются каждые 2.5 с; после завершения доступны вкладки:
-  **Обзор**, **C4**, **API**, **API-потоки**, **Технологии**, **Deployment**.
+  **Обзор**, **C4**, **API**, **API-потоки**, **Технологии**, **Deployment**, **Модель данных**.
   Во время анализа показываются этап и детальный прогресс: обработано/всего файлов.
 
 ![Детальный прогресс анализа](docs/assets/ui-progress-detail.png)
@@ -74,10 +76,14 @@ make smoke
 
 ![API-каталог](docs/assets/ui-api-catalog.png)
 
-**API-потоки** — кандидаты P2 «входная операция → цепочка вызовов → внешний вызов».
-Записи сгруппированы по входной операции; есть фильтры, сортировка, пагинация.
-Строка открывает детальный экран с хлебными крошками и только цепочками выбранной операции.
-Вкладка скрывается, если потоков нет.
+**API-потоки** — структурированные цепочки вызовов: входная точка (протокол,
+идентификация endpoint/очередь/топик, исходник с номером строки) и упорядоченные шаги
+(№ / технология / идентификация / модель данных / код). Есть фильтры по сервису и
+технологии, сортировка, пагинация; детальный экран поддерживает **Таблица / UML
+sequence diagram**. Вкладка скрывается, если цепочек нет.
+
+**Модель данных** — только сущности, связанные с операциями (S1/S2/S3); клик открывает
+карточку сущности с полями и переходом из API-потоков.
 
 ![API-потоки](docs/assets/ui-api-flows.png)
 
@@ -99,7 +105,7 @@ make smoke
 | POST | `/api/runs/by-url` | последний запуск + JSON-отчёт по `{"url": ...}` |
 | GET | `/api/projects/{id}/runs` | запуски проекта |
 | GET | `/api/runs/{id}/results` | технологии, API, deployment, артефакты анализа; syntax handlers добавляются в API |
-| GET | `/api/runs/{id}/report` | единый JSON-отчёт (`technologies`, `api`, `deployment`, `api_flows`) |
+| GET | `/api/runs/{id}/report` | единый JSON-отчёт (`technologies`, `api`, `deployment`, `api_flows`, `data_models`, `data_model_links`, `chains`) |
 | GET | `/api/runs/{id}/handlers` | endpoint → handler (Tree-sitter syntax-index) |
 | GET | `/api/runs/{id}/outbound-calls` | handler → outbound HTTP-кандидат (call graph P2) |
 | GET | `/api/runs/{id}/frontend` | React frontend API index + routes/UI flows (Phase 2) |
@@ -117,7 +123,10 @@ make smoke
   "technologies": [{"name": "Spring Boot", "type": "framework", "version": "3.3.0", "description": "pom.xml"}],
   "api": [{"service": "products-service", "methods": [{"operation": "GET /products", "description": "...", "technology": "OpenAPI"}]}],
   "deployment": [{"method": "Docker Compose", "services": [{"name": "api", "image": "nginx", "image_version": "1.25", "ports": ["8080:80"], "dependencies": ["db"]}]}],
-  "api_flows": [{"input": {"operation": "POST /orders", "handler": {"file": "Orders.java", "line": 42, "symbol": "create"}}, "path": [{"symbol": "create", "file": "Orders.java", "line": 42}], "output": {"callee": "restTemplate.exchange", "file": "Orders.java", "line": 57, "urls": ["/api/v1/invoices"], "kind": "http"}, "confidence": 0.75, "status": "partial"}]
+  "api_flows": [{"input": {"operation": "POST /orders", "handler": {"file": "Orders.java", "line": 42, "symbol": "create"}}, "path": [{"symbol": "create", "file": "Orders.java", "line": 42}], "output": {"callee": "restTemplate.exchange", "file": "Orders.java", "line": 57, "urls": ["/api/v1/invoices"], "kind": "http"}, "confidence": 0.75, "status": "partial"}],
+  "data_models": [{"name": "Order", "kind": "class", "source": "ast", "confidence": "high", "fields": [{"name": "id", "type": "String"}]}],
+  "data_model_links": [{"operation": "POST /orders", "request": "Order", "response": "Order", "source": "ast"}],
+  "chains": [{"entry": {"protocol": "rest", "identification": "POST /orders", "file": "Orders.java", "line": 42, "service": "orders-service"}, "steps": [{"number": 1, "technology": "postgresql", "identification": "insert into orders ...", "data_model": {"name": "Order", "source": "ast"}, "file": "OrderRepository.java", "line": 57}]}]
 }
 ```
 
@@ -131,10 +140,11 @@ make smoke
    `.nvmrc`/`.python-version`/`.java-version`.
 3. Вызывает анализаторы **in-process** в `api`: ArchGuard по языкам
    (Java/Kotlin/C#/TS/Python/Golang) и C++ (doxygen + include-граф).
-4. Строит Tree-sitter syntax-index (Java/TS/Python/C++ POCO) для endpoint → handler,
-   извлекает API (OpenAPI, gRPC, GraphQL, аннотации фреймворков) и модель развёртывания
-   (compose, Dockerfile, Kubernetes, Helm, ArgoCD, GitLab CI) со сводкой.
-5. Собирает единый JSON-отчёт: технологии, сервисы API с методами и deployment.
+4. Строит Tree-sitter syntax-index (Java/TS/Python/C++ POCO/Go/C#/C) для endpoint → handler,
+   извлекает API (OpenAPI, gRPC, GraphQL, аннотации фреймворков), **модель данных**
+   (S1 схемы, S2 AST, S3 inline-shape) и линки handler → request/response DTO.
+5. Строит **структурированные цепочки вызовов** (entry + шаги) и собирает единый JSON-отчёт:
+   технологии, сервисы API с методами, deployment, api_flows, data_models, chains.
 6. Сохраняет отчёт и внутреннюю C4-модель в PostgreSQL.
 
 ## Быстрый старт

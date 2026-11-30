@@ -4,6 +4,31 @@
 
 ### Added
 
+- **Структурированные цепочки вызовов** (`report.chains`): начальная точка
+  (протокол `rest/grpc/soap/rabbit/kafka`, идентификация endpoint/очередь/топик,
+  исходник с номером строки) и упорядоченные шаги (номер, технология, идентификация
+  endpoint/SQL/ключ, ссылка на модель данных, код+строка). UI «API-потоки» показывает
+  список цепочек и детальный экран с шагами; добавлен UML **sequence diagram**
+  (переключатель Таблица/Sequence). ADR-0030.
+- **Анализ модели данных (S1–S3)**: S1 — OpenAPI `components.schemas`/`allOf`/`$ref`,
+  gRPC `message`, GraphQL-типы; S2 — AST (Go struct, C# record/class, Java field,
+  Python Pydantic/dataclass, TS interface, C++ struct); S3 — inline-shape
+  (Python dict, TS object, Go map, C++ userver `MakeObject`, C# anonymous object).
+  S2-линковка handler → `@RequestBody`/return type, Python return type, C# `[FromBody]`,
+  Go return type; в отчёт попадают **только связанные** модели. Вкладка «Модель данных».
+  ADR-0029.
+- **profiles.yaml**: маркеры HTTP-клиентов/внешних систем/консьюмеров/кэш-приёмников
+  и языки вынесены в YAML, загружаемый `markers.py`.
+
+### Fixed
+
+- Анализ больше не падает на OpenAPI, где ключи `responses` в YAML распарсились как
+  `int` (`'int' object has no attribute 'startswith'`).
+- Syntax-handler'ы получают сервис из пути файла (`services/<name>/…`), а не имя
+  проекта: REST-цепочки снова распределены по своим сервисам.
+- `index.html` отдаётся с `Cache-Control: no-store`, хешированные ассеты — с `immutable`:
+  новые бандлы web подхватываются без hard-refresh.
+
 - **C4: дедупликация контейнеров** по нормализованному build context/Dockerfile;
   корневой и сервисный compose больше не создают два одинаковых контейнера.
 - **React frontend Phase 2**: React Router, page component map,

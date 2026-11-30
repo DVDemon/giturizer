@@ -39,6 +39,8 @@
 | 12 | Доступ к GitLab/GitHub | access token (опционально) | Принято |
 | 13 | Провайдеры | GitHub (public) + GitLab, авто-ветка | Принято |
 | 14 | Анализатор | Tree-sitter (Java/TS/Python/C++ POCO/Go/C#/C) + ArchGuard + C++ (doxygen), submodules | Принято |
+| 15 | Модель данных | S1 схемы (OpenAPI/gRPC/GraphQL) + S2 AST (DTO/struct) + S3 inline-shape; в отчёт попадают только связанные с операциями модели | Принято |
+| 16 | Цепочки вызовов | entry (протокол/идентификация/исходник) + шаги (номер/технология/идентификация/модель/код) | Принято |
 
 Полный реестр — в [`docs/adr/README.md`](adr/README.md).
 
@@ -120,15 +122,68 @@ flowchart LR
    - Node/TS → **dependency-cruiser** (граф модулей, правила) + **madge** (визуальный граф).
 
    Анализаторы вызываются по одному; артефакты пишутся в `/data/artifacts/<run_id>`.
+
+   Тот же Tree-sitter-проход извлекает **модель данных** (S2: struct/class/record/Pydantic/
+   interface/struct) и **inline-shape** (S3: литералы-словари, `MakeObject`, анонимные объекты),
+   а также **S2-линки** handler → `@RequestBody`/return type (см. §5.2).
 5. **API extraction** — извлекает и нормализует API-контракты (см. §6).
 6. **Deployment extraction** — извлекает модель развёртывания (см. §7).
 7. **Merge** — сводит результаты в единую внутреннюю модель архитектуры (граф элементов и связей
    в терминах C4 + deployment nodes + API + реестр технологий).
-8. **Report generation** — собирает единый JSON (`technologies`, `api`, `deployment`)
-   из артефактов анализа; внутренняя C4-модель генерируется для вкладки C4.
+8. **Report generation** — собирает единый JSON (`technologies`, `api`, `deployment`,
+   `api_flows`, `data_models`, `data_model_links`, `chains`) из артефактов анализа;
+   внутренняя C4-модель генерируется для вкладки C4.
 9. **Persist** — пишет метаданные/отчёт/C4-модель в PostgreSQL
    (`MERGE` по `element_id`), артефакты и обновляет статус.
 10. **Serve** — API отдаёт JSON-отчёт и данные вкладок; веб рендерит.
+
+### 5.2. Анализ модели данных (S1–S3)
+
+Модель данных собирается в три слоя с честной оценкой достоверности
+([ADR-0029](adr/0029-data-model-analysis.md)):
+
+| Слой | Источник | Достоверность |
+|------|----------|---------------|
+| **S1** | OpenAPI `components.schemas` (+ `allOf`/`$ref`), gRPC `message`, GraphQL-типы | high |
+| **S2** | AST: Go struct, C# record/class, Java field, Python Pydantic/dataclass, TS interface, C++ struct | high/medium |
+| **S3** | inline-сериализация: Python dict, TS object, Go map, C++ userver `MakeObject`, C# anonymous object | low |
+
+Дополнительно строятся **S2-линки** handler → request/response DTO по сигнатуре метода
+(Java `@RequestBody`/return type, Python return type/typed param, C# `[FromBody]`, Go return type)
+и **S1-линки** операции → schema (`requestBody`/`responses`, gRPC `rpc`).
+
+В `report.data_models` попадают **только модели, на которые ссылается хотя бы один линк**
+(несвязанные отбрасываются); `report.data_model_links` содержит сами линки.
+
+### 5.3. Цепочки вызовов (chains)
+
+Поверх `outbound_calls` строится структурированная последовательность
+([ADR-0030](adr/0030-call-chains.md)):
+
+```json
+{
+  "entry": {
+    "protocol": "rest",                 // rest | grpc | soap | rabbit | kafka
+    "identification": "POST /api/v1/graph/{}",  // endpoint / очередь / топик
+    "file": "GraphController.java", "line": 42, "service": "architect-graph-service"
+  },
+  "steps": [
+    {"number": 1, "technology": "postgresql",
+     "identification": "SELECT id FROM graph",
+     "data_model": {"name": "Graph", "source": "ast"},
+     "file": "GraphStorage.java", "line": 57, "callee": "storage->Execute"}
+  ]
+}
+```
+
+- **entry** — параметры начальной точки: протокол, идентификация (endpoint/очередь/топик), исходник с номером строки.
+- **steps** — упорядоченные по строке внешние вызовы: номер шага, технология
+  (rest/grpc/soap/rabbit/kafka/postgresql/mysql/mongodb/redis/clickhouse/neo4j/s3),
+  идентификация (endpoint/очередь/топик/SQL/ключ; при отсутствии — метод `callee`),
+  ссылка на модель данных, код и строка.
+
+Цепочки строятся в `pipeline/chains.py` из `api_flows` (после простановки `input.service`)
+и отфильтрованных `data_models`.
 
 ## 6. Извлечение API
 
@@ -161,6 +216,8 @@ flowchart LR
 
 ## 8. Модель данных (PostgreSQL)
 
+Схема БД — **`archdiscovery`** (`search_path`), см. [ADR-0028](adr/0028-three-services-db-queue.md).
+
 ```text
 projects(id, name, repo_url, provider, default_branch, token_encrypted, created_at)
 analysis_runs(id, project_id, status, stage, progress,
@@ -176,6 +233,9 @@ deployment_models(id, project_id, run_id, model jsonb)         -- nodes + relati
 artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, cpp, archguard, raw outputs
 ```
 
+Artifact `syntax` хранит `handlers`, `consumers`, `outbound_calls`, `data_models`,
+`handler_links` (S2), `stats` и `errors`.
+
 - **Граф архитектуры** (elements + relationships) хранится внутри `architecture_snapshots.workspace`
   (JSONB) и используется для C4; отдельного графового хранилища нет ([ADR-0022](adr/0022-postgres-only.md)).
 - `architecture_snapshots.report` — единый публичный JSON-отчёт (`technologies`, `api`,
@@ -184,7 +244,8 @@ artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, c
 
 ## 9. Единый JSON-отчёт
 
-Публичный результат запуска — один JSON с тремя массивами:
+Публичный результат запуска — один JSON:
+`technologies`, `api`, `deployment`, `api_flows`, `data_models`, `data_model_links`, `chains`.
 
 ```json
 {
@@ -207,6 +268,29 @@ artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, c
          "ports": ["8080:80"], "dependencies": ["db"]}
       ]
     }
+  ],
+  "api_flows": [
+    {"input": {"operation": "POST /orders", "source": "http", "service": "orders-service",
+               "handler": {"file": "Orders.java", "line": 42, "symbol": "create"}},
+     "path": [...], "output": {"callee": "restTemplate.exchange", "kind": "http",
+                               "file": "Orders.java", "line": 57, "urls": ["/api/v1/invoices"]},
+     "confidence": 0.75, "status": "partial"}
+  ],
+  "data_models": [
+    {"name": "Order", "kind": "class", "language": "java", "source": "ast",
+     "confidence": "high", "file": "Order.java", "line": 10,
+     "fields": [{"name": "id", "type": "String", "line": 11}]}
+  ],
+  "data_model_links": [
+    {"operation": "POST /orders", "request": "Order", "response": "Order", "source": "ast"}
+  ],
+  "chains": [
+    {"entry": {"protocol": "rest", "identification": "POST /orders",
+               "file": "Orders.java", "line": 42, "service": "orders-service"},
+     "steps": [{"number": 1, "technology": "postgresql",
+                "identification": "insert into orders ...",
+                "data_model": {"name": "Order", "source": "ast"},
+                "file": "OrderRepository.java", "line": 57, "callee": "jdbcTemplate.update"}]}
   ]
 }
 ```
@@ -215,6 +299,9 @@ artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, c
 - **API** группируется по сервисам; методы собираются из OpenAPI, annotations, gRPC и GraphQL.
 - **Deployment** группируется по способу (Docker Compose, Dockerfile, Kubernetes, Helm, ArgoCD,
   GitLab CI); образ и версия разделяются, порты и зависимости сохраняются.
+- **`data_models`** — только модели, связанные с операциями (S1/S2/S3);
+  **`data_model_links`** — операция → request/response модель (S1 + S2);
+  **`chains`** — структурированные цепочки (entry + шаги), см. §5.3.
 - Отчёт хранится в `architecture_snapshots.report`; для старых запусков собирается лениво
   и кешируется. API: `GET /api/runs/{id}/report` (и `?download=true`).
 - Внутренняя C4-модель (DSL/workspace) наружу не отдаётся; для вкладки C4 используется
@@ -247,6 +334,12 @@ artifacts(id, run_id, kind, path, content bytea/text)          -- syntax.json, c
   (включая syntax handlers для C++/POCO) (OpenAPI/annotations/gRPC/GraphQL),
   панель деталей и deep links без конфликта с hash-роутингом; вкладка скрывается,
   если API не найдены.
+- **API-потоки (цепочки)** — список по входной точке: протокол, идентификация
+  (endpoint/очередь/топик), число шагов, технологии, сервис, исходник с номером строки.
+  Детальный экран показывает шаги (№ / технология / идентификация / модель данных / код)
+  и переключатель **Таблица / UML sequence diagram**.
+- **Модель данных** — список связанных сущностей (тип, язык, источник/confidence, поля);
+  клик открывает карточку сущности с полями и переходом из `api-flow`/шагов цепочки.
 - Вкладка **Deployment** скрывается, если нет данных о развёртывании.
 - **Обзор** — компактная плашка (URL + статус), статистика запуска и раскрывающееся
   JSON-дерево отчёта с кнопкой скачивания.
@@ -296,6 +389,10 @@ volumes: { data: {}, pgdata: {} }
 
 - Покрытие C++ вне POCO слабое (doxygen/cpp-dependencies дают include/call-графы);
   для POCO routes/внешние вызовы теперь даёт Tree-sitter (ADR-0026).
+- Точность привязки «модель данных» к шагам цепочки — эвристика (совпадение имени/таблицы);
+  дальнейшее развитие — вывод типов аргументов внешних вызовов.
+- Модель данных S3 (inline-shape) и цепочки покрывают not-null случаи; межсервисный анализ
+  (runtime/APM) вне границ v1.
 - Поддержка монорепо с несколькими deployables и маппинг «код ↔ сервис» требует уточнения.
 - Граф архитектуры хранится в PostgreSQL как C4-снапшот (см. [ADR-0022](adr/0022-postgres-only.md));
   публичные graph-API и UI-граф удалены.

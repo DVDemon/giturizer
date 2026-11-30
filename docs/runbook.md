@@ -138,6 +138,11 @@ docker run --rm -v archdiscovery_data:/data -v "$PWD":/backup alpine \
 | JSON-отчёт пустой/404 | проверьте `GET /api/runs/{id}/report`; для старых запусков отчёт собирается лениво, для новых — на этапе analysis; логи `api` |
 | `/handlers` пустой | artifact `syntax` в `/results`; проверьте языки (Java/TS/Python/C++/Go/C#/C), логи `api`, наличие Tree-sitter в образе (`pip show tree-sitter-language-pack`) |
 | `/outbound-calls` пустой | P2 ищет HTTP и внешние БД/кэш/очереди по callee/imports; проверьте `outbound_calls` в artifact и лимиты глубины |
+| `chains` пустой в отчёте | проверьте `outbound_calls` в artifact `syntax`; `chains` строится в `build_report`; для старых запусков перезапустите анализ |
+| REST-цепочки слиплись под именем проекта | сервис syntax-handler'ов должен выводиться из `services/<name>/`; проверьте `services/syntax_api.py::_service_from_path` |
+| Модель данных не находится | в `report.data_models` попадают только связанные модели; проверьте `data_model_links` (OpenAPI `requestBody`/`responses`, handler DTO) |
+| Запуск падает с `'int' object has no attribute 'startswith'` | OpenAPI `responses` с int-ключами (YAML); актуальная версия обрабатывает `str(status)` |
+| Новая вкладка/колонка web не видна | `index.html` отдаётся `no-store`; сделайте F5; проверьте, что `web` пересобран |
 | 502 от `web` на `/api/*` | nginx не должен кешировать IP `api`; проверьте `resolver 127.0.0.11` и переменную `$api_upstream` в `web/nginx.conf`, пересоберите `web` |
 | Порт занят | измените `API_PORT`/`WEB_PORT` в `.env` |
 | Очередь растёт | воркер один; проверьте висящие `queued`/`running` и логи `api` |

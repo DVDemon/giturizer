@@ -3,6 +3,7 @@
 import re
 from typing import Any
 
+from archdiscovery.pipeline.chains import build_call_chains
 from archdiscovery.pipeline.schema_datamodel import (
     extract_data_model_links,
     extract_schema_data_models,
@@ -349,11 +350,13 @@ def build_report(
         model for model in [*schema_models, *(data_models or [])] if model.get("name") in referenced
     ]
 
+    enriched_flows = attach_flow_services(api_flows, api)
     return {
         "technologies": [_technology_item(item) for item in technologies],
         "api": api,
         "deployment": _build_deployment(deployment),
-        "api_flows": attach_flow_services(api_flows, api),
+        "api_flows": enriched_flows,
         "data_models": linked_models,
         "data_model_links": all_links,
+        "chains": build_call_chains(enriched_flows, linked_models),
     }

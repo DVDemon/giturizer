@@ -252,6 +252,7 @@ export const ScanPage = () => {
                             ) : effectiveTab === 'flows' ? (
                                 <ApiFlowsPanel
                                     flows={report?.api_flows ?? []}
+                                    chains={report?.chains ?? []}
                                     links={report?.data_model_links ?? []}
                                     onOpenEntity={(key) => {
                                         setSelectedEntity(key);
