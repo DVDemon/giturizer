@@ -13,14 +13,12 @@ ENV ARCHGUARD_VERSION=${ARCHGUARD_VERSION}
 
 WORKDIR /app
 
-# git (клон), graphviz (C4 SVG), doxygen (C++), JRE (ArchGuard).
+# git (клон), doxygen (C++), JRE (ArchGuard).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
         curl \
-        graphviz \
-        fonts-dejavu-core \
         doxygen \
         default-jre-headless \
     && rm -rf /var/lib/apt/lists/*
